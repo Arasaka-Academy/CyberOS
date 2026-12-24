@@ -202,7 +202,7 @@ impl Db {
                 MEDIA_RETRY_SQL,
             ] {
                 let mut query = transaction.prepare_cached(sql).map_err(PhotosError::database)?;
-                let rows = query.query_map(params![job_id,parent,now_iso(),(SCAN_BATCH_SIZE-entries.len()) as i64], |row| Ok(ScanEntry { path: row.get(0)?, entry_type: row.get(1)?, retry_count: row.get(2)? })).map_err(PhotosError::database)?;
+                let rows = query.query_map(params![job_id,parent,now_iso(),i64::try_from(SCAN_BATCH_SIZE - entries.len()).map_err(|_| PhotosError::internal("scan batch size exceeds SQLite integer range"))?], |row| Ok(ScanEntry { path: row.get(0)?, entry_type: row.get(1)?, retry_count: row.get(2)? })).map_err(PhotosError::database)?;
                 entries.extend(rows.collect::<Result<Vec<_>, _>>().map_err(PhotosError::database)?);
                 if entries.len() == SCAN_BATCH_SIZE { break; }
             }
@@ -257,9 +257,9 @@ impl Db {
                 let sidecar_device: Option<i64> = row.get(7)?;
                 Ok(CurrentAsset {
                     id: row.get(0)?,
-                    source: FileIdentity { device: row.get::<_,i64>(1)? as u64, inode: row.get::<_,i64>(2)? as u64, size: row.get::<_,i64>(3)? as u64, mtime_ns: row.get(4)?, ctime_ns: row.get(5)? },
+                    source: FileIdentity { device: cyberos_sqlite::i64_to_u64_sql(row.get(1)?, 1)?, inode: cyberos_sqlite::i64_to_u64_sql(row.get(2)?, 2)?, size: cyberos_sqlite::i64_to_u64_sql(row.get(3)?, 3)?, mtime_ns: row.get(4)?, ctime_ns: row.get(5)? },
                     sidecar_path: row.get(6)?,
-                    sidecar: if let Some(device) = sidecar_device { Some(FileIdentity { device: device as u64, inode: row.get::<_,i64>(8)? as u64, size: row.get::<_,i64>(9)? as u64, mtime_ns: row.get(10)?, ctime_ns: row.get(11)? }) } else { None },
+                    sidecar: if let Some(device) = sidecar_device { Some(FileIdentity { device: cyberos_sqlite::i64_to_u64_sql(device, 7)?, inode: cyberos_sqlite::i64_to_u64_sql(row.get(8)?, 8)?, size: cyberos_sqlite::i64_to_u64_sql(row.get(9)?, 9)?, mtime_ns: row.get(10)?, ctime_ns: row.get(11)? }) } else { None },
                     metadata_version: row.get(12)?,
                     sidecar_warning: serde_json::from_str::<Vec<String>>(&row.get::<_, Option<String>>(20)?.unwrap_or_default()).unwrap_or_default().into_iter().find(|warning| warning.starts_with("Ambiguous XMP sidecar")),
                     media: crate::media::ReusableMedia { content_hash: row.get(13)?, mime_type: row.get(14)?, width: row.get(15)?, height: row.get(16)?, orientation: row.get(17)?, thumbnail_key: row.get(18)?, preview_key: row.get(19)? },

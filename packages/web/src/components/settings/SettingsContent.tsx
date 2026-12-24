@@ -42,6 +42,7 @@ import { SettingsBackupPage } from "./SettingsBackupPage.js";
 import { SettingsSharesPage } from "./SettingsSharesPage.js";
 import { SettingsMcpPage } from "./SettingsMcpPage.js";
 import { SettingsSkillsPage } from "./SettingsSkillsPage.js";
+import { SettingsStatusScreenPage } from "./SettingsStatusScreenPage.js";
 import { StorageFilePickerDialog, type StorageFilePickerPool, type StorageFileSelection } from "../workspace/StorageFilePickerDialog.js";
 
 import type { SettingsModalProps } from "./SettingsTypes.js";
@@ -69,6 +70,8 @@ export function SettingsContent({
   photoProcessingSettings,
   settings,
   systemInfo,
+  statusScreenSettings,
+  statusScreenSnapshot,
   buildInfo,
   buildInfoError,
   toolPolicyForm,
@@ -77,6 +80,7 @@ export function SettingsContent({
   resolvedLocale,
   onClose,
   onRequestSystemPower,
+  onStatusScreenSettingsChange,
   onFormChange,
   onDockerFormChange,
   vmForm,
@@ -110,6 +114,18 @@ export function SettingsContent({
               loading={loading}
               locale={resolvedLocale}
               onRetry={() => onResourceRetry?.("systemInfo")}
+            />
+          ) : null}
+
+          {activeSection === "status-screen" ? (
+            <SettingsStatusScreenPage
+              settings={statusScreenSettings ?? null}
+              snapshot={statusScreenSnapshot ?? null}
+              locale={resolvedLocale}
+              loading={loading}
+              saving={saving}
+              onChange={onStatusScreenSettingsChange ?? (() => undefined)}
+              onSubmit={onSubmit}
             />
           ) : null}
 

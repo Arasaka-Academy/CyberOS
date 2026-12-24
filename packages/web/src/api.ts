@@ -106,6 +106,11 @@ import type {
   SystemWifiScanResult,
   SystemWifiStatus,
   SystemStorageSummary,
+  StatusScreenSettingsRecord as SharedStatusScreenSettings,
+  StatusScreenPage as SharedStatusScreenPage,
+  StatusScreenWidget as SharedStatusScreenWidget,
+  StatusScreenWidgetType as SharedStatusScreenWidgetType,
+  StatusScreenSnapshot as SharedStatusScreenSnapshot,
   BackupRunSummary,
   IndexerAlert,
   SystemHealthSummary,
@@ -582,6 +587,11 @@ export type BluetoothTransferServiceHealth = SharedBluetoothTransferServiceHealt
 export type EthernetStatus = SharedSystemEthernetStatus;
 export type EthernetApplyTransaction = SharedSystemEthernetApplyTransaction;
 export type StorageSummary = SystemStorageSummary;
+export type StatusScreenSettings = SharedStatusScreenSettings;
+export type StatusScreenPage = SharedStatusScreenPage;
+export type StatusScreenWidget = SharedStatusScreenWidget;
+export type StatusScreenWidgetType = SharedStatusScreenWidgetType;
+export type StatusScreenSnapshot = SharedStatusScreenSnapshot;
 export type DockerSummary = PublicDockerSummary;
 export type DockerImageSummary = SharedDockerImageSummary;
 export type DockerRegistryCredential = SharedDockerRegistryCredentialSummary;
@@ -1204,6 +1214,20 @@ export async function getSystemStorage(): Promise<StorageSummary> {
   await ensureOk(response);
   const body = (await response.json()) as { storage: StorageSummary };
   return body.storage;
+}
+
+export async function getStatusScreenSettings(): Promise<StatusScreenSettings> {
+  return fetchJson<{ settings: StatusScreenSettings }>("/api/settings/status-screen").then((body) => body.settings);
+}
+
+export async function saveStatusScreenSettings(
+  input: Partial<Omit<StatusScreenSettings, "updatedAt">>
+): Promise<StatusScreenSettings> {
+  return fetchJson<{ settings: StatusScreenSettings }>("/api/settings/status-screen", jsonRequest("PATCH", input)).then((body) => body.settings);
+}
+
+export async function getStatusScreenSnapshot(): Promise<StatusScreenSnapshot> {
+  return fetchJson<{ snapshot: StatusScreenSnapshot }>("/api/system/status-screen/snapshot").then((body) => body.snapshot);
 }
 
 export async function getIscsiSummary(signal?: AbortSignal): Promise<IscsiSummary> {

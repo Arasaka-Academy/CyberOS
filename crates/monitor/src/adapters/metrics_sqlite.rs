@@ -49,9 +49,15 @@ impl MetricsStore {
     }
 
     fn open_once(database_path: PathBuf, config: MonitoringConfig) -> Result<Self, MonitorError> {
-        let mut connection = Connection::open(&database_path)?;
-        connection.busy_timeout(Duration::from_secs(5))?;
-        connection.pragma_update(None, "foreign_keys", "ON")?;
+        let mut connection = cyberos_sqlite::open_with_options(
+            &database_path,
+            cyberos_sqlite::ConnectionOptions {
+                access: cyberos_sqlite::AccessMode::ReadWriteCreate,
+                busy_timeout: Duration::from_secs(5),
+                wal: false,
+                no_mutex: false,
+            },
+        )?;
         let version = schema_version(&connection)?;
         if version > METRICS_SCHEMA_VERSION {
             return Err(MonitorError::FutureMetricsSchema(version));

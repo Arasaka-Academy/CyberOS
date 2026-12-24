@@ -2187,6 +2187,82 @@ export interface SystemNetworkTrafficSummary {
   interfaces: SystemNetworkTrafficInterface[];
 }
 
+export type StatusScreenWidgetType =
+  | "hostname"
+  | "network-addresses"
+  | "network-traffic"
+  | "disks"
+  | "storage-pools"
+  | "cpu"
+  | "memory"
+  | "uptime";
+
+export interface StatusScreenWidget {
+  id: string;
+  type: StatusScreenWidgetType;
+  enabled: boolean;
+}
+
+export interface StatusScreenPage {
+  id: string;
+  title: string;
+  durationSeconds: number;
+  widgets: StatusScreenWidget[];
+}
+
+export interface StatusScreenSettingsRecord {
+  enabled: boolean;
+  bus: string;
+  address: number;
+  rotation: 0 | 90 | 180 | 270;
+  brightness: number;
+  refreshIntervalMs: number;
+  pages: StatusScreenPage[];
+  updatedAt: string;
+}
+
+export interface StatusScreenSnapshot {
+  collectedAt: string;
+  hostname: string;
+  uptimeSeconds: number;
+  cpuUsagePercent: number | null;
+  memory: {
+    totalBytes: number;
+    usedBytes: number;
+    usedPercent: number;
+  };
+  network: {
+    interfaces: Array<{
+      id: string;
+      name: string;
+      state: SystemNetworkInterfaceState;
+      addresses: SystemNetworkAddress[];
+      rxBytes: number;
+      txBytes: number;
+      rxBytesPerSecond: number | null;
+      txBytesPerSecond: number | null;
+    }>;
+  };
+  disks: Array<{
+    id: string;
+    name: string;
+    model: string | null;
+    sizeBytes: number | null;
+    status: string;
+    smart: SystemSmartHealth;
+  }>;
+  pools: Array<{
+    id: string;
+    name: string;
+    status: SystemStoragePool["status"];
+    totalBytes: number | null;
+    usedBytes: number | null;
+    availableBytes: number | null;
+    usedPercent: number | null;
+  }>;
+  issues: SystemCollectionIssue[];
+}
+
 export type SystemSmartHealth = "passed" | "failed" | "unknown" | "error";
 
 export interface SystemSmartAttribute {

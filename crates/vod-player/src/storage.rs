@@ -1,12 +1,8 @@
-use std::fs::{File, OpenOptions};
-#[cfg(target_os = "linux")]
-use std::os::fd::AsRawFd;
+use std::fs::File;
 use std::os::unix::fs::MetadataExt;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
-#[cfg(target_os = "linux")]
-use nix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
+use cyberos_storage::{MountPolicy, RelativePath, SecureRoot, StorageError, StoragePoolId};
 
 use crate::config::VodPlayerConfig;
 use crate::error::{ErrorCode, VodError};
@@ -39,12 +35,6 @@ impl OpenedMedia {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct MountLocation {
-    path: PathBuf,
-    mount_id: Option<u64>,
-}
-
 pub fn open_media(
     config: &VodPlayerConfig,
     storage_pool_id: &str,
@@ -69,47 +59,23 @@ fn open_local_media(
 ) -> Result<OpenedMedia, VodError> {
     validate_relative_path(relative_path)?;
     validate_media_extension(relative_path, audio)?;
-    validate_storage_pool_id(storage_pool_id)?;
-    let data_root = std::fs::canonicalize(&config.data_root).map_err(|_| {
-        VodError::unavailable(
-            ErrorCode::StorageUnavailable,
-            "CyberOS data root is unavailable",
-        )
-    })?;
-    let pool_path = data_root.join(storage_pool_id);
-    let metadata = std::fs::symlink_metadata(&pool_path).map_err(|_| {
-        VodError::unavailable(ErrorCode::StorageUnavailable, "Storage pool is unavailable")
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(VodError::invalid_path(
-            "Storage pool must be a real directory",
-        ));
-    }
-    let pool_path = std::fs::canonicalize(pool_path).map_err(|_| {
-        VodError::unavailable(ErrorCode::StorageUnavailable, "Storage pool is unavailable")
-    })?;
-    if pool_path != data_root.join(storage_pool_id) {
-        return Err(VodError::invalid_path(
-            "Storage pool is not a direct child of the data root",
-        ));
-    }
-    let mount = find_mountpoint(&pool_path, config.production)?;
-    let mountpoint = std::fs::canonicalize(&mount.path).map_err(|_| {
-        VodError::unavailable(ErrorCode::StorageUnavailable, "Storage pool is unavailable")
-    })?;
-    if mountpoint != pool_path {
-        return Err(VodError::invalid_path(
-            "Storage mount does not match the selected pool",
-        ));
-    }
+    let storage_pool_id = StoragePoolId::try_from(storage_pool_id).map_err(map_storage_error)?;
+    let secure_root = SecureRoot::open(
+        &config.data_root,
+        &storage_pool_id,
+        if config.production {
+            MountPolicy::Required
+        } else {
+            MountPolicy::Optional
+        },
+    )
+    .map_err(map_storage_error)?;
     let requested = Path::new(relative_path);
-    let file = open_beneath(&mountpoint, requested, mount.mount_id)?;
+    let relative = RelativePath::try_from(requested).map_err(map_storage_error)?;
+    let file = secure_root
+        .open_file_allowing_relative_symlinks(&relative)
+        .map_err(map_media_storage_error)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(VodError::invalid_path(
-            "Selected media is not a regular file",
-        ));
-    }
     Ok(OpenedMedia {
         file,
         identity: identity(&metadata),
@@ -119,18 +85,6 @@ fn open_local_media(
             .unwrap_or("video")
             .to_owned(),
     })
-}
-
-fn validate_storage_pool_id(value: &str) -> Result<(), VodError> {
-    let path = Path::new(value);
-    if value.is_empty()
-        || path.is_absolute()
-        || path.components().count() != 1
-        || !matches!(path.components().next(), Some(Component::Normal(_)))
-    {
-        return Err(VodError::invalid_path("Invalid storage pool id"));
-    }
-    Ok(())
 }
 
 pub fn identity_matches(file: &File, expected: FileIdentity) -> Result<bool, VodError> {
@@ -202,34 +156,37 @@ fn validate_media_extension(value: &str, audio: bool) -> Result<(), VodError> {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn open_beneath(
-    mountpoint: &Path,
-    relative: &Path,
-    expected_mount_id: Option<u64>,
-) -> Result<File, VodError> {
-    let directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-        .open(mountpoint)?;
-    if let Some(expected_mount_id) = expected_mount_id
-        && mount_id_for_fd(&directory)? != expected_mount_id
-    {
-        return Err(VodError::unavailable(
+fn map_storage_error(error: StorageError) -> VodError {
+    match error {
+        StorageError::InvalidPoolId(_) => VodError::invalid_path("Invalid storage pool id"),
+        StorageError::InvalidRelativePath(_) => {
+            VodError::invalid_path("Media path must remain inside the storage pool")
+        }
+        StorageError::NotDirectory => {
+            VodError::invalid_path("Storage pool must be a real directory")
+        }
+        StorageError::NotRegularFile => {
+            VodError::invalid_path("Selected media is not a regular file")
+        }
+        StorageError::MountRequired => {
+            VodError::unavailable(ErrorCode::StorageUnavailable, "Storage pool is not mounted")
+        }
+        StorageError::MountChanged => VodError::unavailable(
             ErrorCode::StorageUnavailable,
             "Storage pool mount changed while opening media",
-        ));
+        ),
+        StorageError::UnsupportedMount => VodError::unavailable(
+            ErrorCode::StorageUnavailable,
+            "Production storage mount verification requires Linux",
+        ),
+        StorageError::Io(error) => VodError::from(error),
+        StorageError::Nix(error) => VodError::from(error),
     }
-    let how = OpenHow::new()
-        .flags(OFlag::O_RDONLY | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK)
-        .resolve(
-            ResolveFlag::RESOLVE_BENEATH
-                | ResolveFlag::RESOLVE_NO_MAGICLINKS
-                | ResolveFlag::RESOLVE_NO_XDEV,
-        );
-    openat2(&directory, relative, how)
-        .map(File::from)
-        .map_err(|error| match error {
+}
+
+fn map_media_storage_error(error: StorageError) -> VodError {
+    match error {
+        StorageError::Nix(error) => match error {
             nix::errno::Errno::EXDEV | nix::errno::Errno::ELOOP => {
                 VodError::invalid_path("Media path escapes the selected storage pool")
             }
@@ -237,46 +194,17 @@ fn open_beneath(
                 VodError::invalid_path("Media file does not exist")
             }
             other => VodError::from(other),
-        })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn open_beneath(
-    mountpoint: &Path,
-    relative: &Path,
-    _expected_mount_id: Option<u64>,
-) -> Result<File, VodError> {
-    let mountpoint = std::fs::canonicalize(mountpoint)?;
-    let requested = mountpoint.join(relative);
-    let resolved = std::fs::canonicalize(&requested).map_err(|error| {
-        if matches!(
-            error.kind(),
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-        ) {
+        },
+        StorageError::Io(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
             VodError::invalid_path("Media file does not exist")
-        } else {
-            VodError::from(error)
         }
-    })?;
-    if !resolved.starts_with(mountpoint) {
-        return Err(VodError::invalid_path(
-            "Media path escapes the selected storage pool",
-        ));
+        other => map_storage_error(other),
     }
-    Ok(OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_CLOEXEC)
-        .open(resolved)?)
-}
-
-#[cfg(target_os = "linux")]
-fn mount_id_for_fd(file: &File) -> Result<u64, VodError> {
-    let fdinfo = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))?;
-    fdinfo
-        .lines()
-        .find_map(|line| line.strip_prefix("mnt_id:").map(str::trim))
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| VodError::internal("Unable to determine storage pool mount identity"))
 }
 
 fn identity(metadata: &std::fs::Metadata) -> FileIdentity {
@@ -291,81 +219,6 @@ fn identity(metadata: &std::fs::Metadata) -> FileIdentity {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn find_mountpoint(pool_path: &Path, required: bool) -> Result<MountLocation, VodError> {
-    let directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-        .open(pool_path)?;
-    let visible_mount_id = mount_id_for_fd(&directory)?;
-    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo")?;
-    match find_mountpoint_in(&mountinfo, pool_path, visible_mount_id) {
-        Some(location) => Ok(location),
-        None if required => Err(VodError::unavailable(
-            ErrorCode::StorageUnavailable,
-            "Storage pool is not mounted",
-        )),
-        None => Ok(MountLocation {
-            path: pool_path.to_owned(),
-            mount_id: None,
-        }),
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn find_mountpoint(pool_path: &Path, required: bool) -> Result<MountLocation, VodError> {
-    if required {
-        return Err(VodError::unavailable(
-            ErrorCode::StorageUnavailable,
-            "Production storage mount verification requires Linux",
-        ));
-    }
-    Ok(MountLocation {
-        path: pool_path.to_owned(),
-        mount_id: None,
-    })
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn find_mountpoint_in(
-    mountinfo: &str,
-    pool_path: &Path,
-    visible_mount_id: u64,
-) -> Option<MountLocation> {
-    let requested = std::fs::canonicalize(pool_path).ok()?;
-    for line in mountinfo.lines() {
-        let Some((left, right)) = line.split_once(" - ") else {
-            continue;
-        };
-        let left: Vec<_> = left.split_whitespace().collect();
-        let right: Vec<_> = right.split_whitespace().collect();
-        if left.len() >= 5 && right.len() >= 2 {
-            let Ok(mount_id) = left[0].parse() else {
-                continue;
-            };
-            let mountpoint = PathBuf::from(unescape_mount_field(left[4]));
-            if mount_id == visible_mount_id
-                && std::fs::canonicalize(&mountpoint).ok().as_ref() == Some(&requested)
-            {
-                return Some(MountLocation {
-                    path: mountpoint,
-                    mount_id: Some(mount_id),
-                });
-            }
-        }
-    }
-    None
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn unescape_mount_field(value: &str) -> String {
-    value
-        .replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-        .replace("\\134", "\\")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,28 +226,28 @@ mod tests {
     #[test]
     fn fifo_open_does_not_block_before_media_type_check() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("movie.mp4");
+        let pool = directory.path().join("pool-a");
+        std::fs::create_dir(&pool).unwrap();
+        let path = pool.join("movie.mp4");
         nix::unistd::mkfifo(
             &path,
             nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
         )
         .unwrap();
-        let root = directory.path().to_owned();
         let (send, receive) = std::sync::mpsc::channel();
+        let data_root = directory.path().to_owned();
         let worker = std::thread::spawn(move || {
-            let file = open_beneath(&root, Path::new("movie.mp4"), None).unwrap();
-            send.send(!file.metadata().unwrap().is_file()).unwrap();
+            let pool_id = StoragePoolId::try_from("pool-a").unwrap();
+            let root = SecureRoot::open(&data_root, &pool_id, MountPolicy::Optional).unwrap();
+            let path = RelativePath::try_from(Path::new("movie.mp4")).unwrap();
+            send.send(matches!(
+                root.open_file_allowing_relative_symlinks(&path),
+                Err(StorageError::NotRegularFile)
+            ))
+            .unwrap();
         });
         let result = receive.recv_timeout(std::time::Duration::from_secs(1));
-        let writer = result.is_err().then(|| {
-            OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&path)
-                .unwrap()
-        });
         worker.join().unwrap();
-        drop(writer);
         assert!(result.expect("special file blocked the player"));
     }
 
@@ -413,65 +266,40 @@ mod tests {
     }
 
     #[test]
-    fn parses_mountinfo_for_the_exact_pool_path() {
-        let directory = tempfile::tempdir().unwrap();
-        let pool = directory.path().join("pool-a");
-        std::fs::create_dir(&pool).unwrap();
-        let mountinfo = format!("36 25 0:31 / {} rw - ext4 /dev/md0 rw\n", pool.display());
-        assert_eq!(
-            find_mountpoint_in(&mountinfo, &pool, 36),
-            Some(MountLocation {
-                path: pool,
-                mount_id: Some(36)
-            })
-        );
-    }
-
-    #[test]
-    fn stacked_mounts_use_the_visible_mount_id() {
-        let directory = tempfile::tempdir().unwrap();
-        let pool = directory.path().join("pool-a");
-        std::fs::create_dir(&pool).unwrap();
-        let mountinfo = format!(
-            "35 25 0:31 / {} rw - ext4 /dev/md0 rw\n36 25 0:31 / {} rw - ext4 /dev/md0 rw\n",
-            pool.display(),
-            pool.display()
-        );
-        assert_eq!(
-            find_mountpoint_in(&mountinfo, &pool, 36).unwrap().mount_id,
-            Some(36)
-        );
-        assert_eq!(
-            find_mountpoint_in(&mountinfo, &pool, 35).unwrap().mount_id,
-            Some(35)
-        );
-        assert!(find_mountpoint_in(&mountinfo, &pool, 37).is_none());
-    }
-
-    #[test]
     fn production_requires_the_pool_directory_to_be_a_mountpoint() {
         let directory = tempfile::tempdir().unwrap();
         let pool = directory.path().join("pool-a");
         std::fs::create_dir(&pool).unwrap();
-        let error = find_mountpoint(&pool, true).unwrap_err();
-        assert_eq!(error.code, ErrorCode::StorageUnavailable);
+        let pool_id = StoragePoolId::try_from("pool-a").unwrap();
+        let error = SecureRoot::open(directory.path(), &pool_id, MountPolicy::Required)
+            .expect_err("temporary directory must not be a dedicated storage mount");
+        assert!(matches!(
+            error,
+            StorageError::MountRequired | StorageError::UnsupportedMount
+        ));
     }
 
     #[test]
     fn accepts_only_single_component_storage_pool_ids() {
-        assert!(validate_storage_pool_id("media").is_ok());
-        assert!(validate_storage_pool_id("../media").is_err());
-        assert!(validate_storage_pool_id("nested/media").is_err());
+        assert!(StoragePoolId::try_from("media").is_ok());
+        assert!(StoragePoolId::try_from("../media").is_err());
+        assert!(StoragePoolId::try_from("nested/media").is_err());
     }
 
     #[test]
     fn opens_relative_symlinks_without_escaping_the_root() {
         let directory = tempfile::tempdir().unwrap();
-        std::fs::write(directory.path().join("movie.mp4"), b"video").unwrap();
-        std::os::unix::fs::symlink("movie.mp4", directory.path().join("link.mp4")).unwrap();
-        let file = open_beneath(directory.path(), Path::new("link.mp4"), None).unwrap();
+        let pool = directory.path().join("pool-a");
+        std::fs::create_dir(&pool).unwrap();
+        std::fs::write(pool.join("movie.mp4"), b"video").unwrap();
+        std::os::unix::fs::symlink("movie.mp4", pool.join("link.mp4")).unwrap();
+        let pool_id = StoragePoolId::try_from("pool-a").unwrap();
+        let root = SecureRoot::open(directory.path(), &pool_id, MountPolicy::Optional).unwrap();
+        let link = RelativePath::try_from(Path::new("link.mp4")).unwrap();
+        let file = root.open_file_allowing_relative_symlinks(&link).unwrap();
         assert_eq!(file.metadata().unwrap().len(), 5);
-        std::os::unix::fs::symlink("/etc/passwd", directory.path().join("escape.mp4")).unwrap();
-        assert!(open_beneath(directory.path(), Path::new("escape.mp4"), None).is_err());
+        std::os::unix::fs::symlink("/etc/passwd", pool.join("escape.mp4")).unwrap();
+        let escape = RelativePath::try_from(Path::new("escape.mp4")).unwrap();
+        assert!(root.open_file_allowing_relative_symlinks(&escape).is_err());
     }
 }

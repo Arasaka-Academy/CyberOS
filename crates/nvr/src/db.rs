@@ -2,6 +2,7 @@ use crate::{
     error::{Error, Result},
     protocol::*,
 };
+use cyberos_sqlite::{AccessMode, ConnectionOptions};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{path::Path, sync::Mutex, time::Duration};
@@ -38,11 +39,15 @@ fn decode<T: DeserializeOwned>(value: String) -> Result<T> {
 }
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
-        let conn = Connection::open_with_flags(
+        let conn = cyberos_sqlite::open_with_options(
             path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            ConnectionOptions {
+                access: AccessMode::ReadWrite,
+                busy_timeout: Duration::from_secs(5),
+                wal: false,
+                no_mutex: true,
+            },
         )?;
-        conn.busy_timeout(Duration::from_secs(5))?;
         conn.query_row(
             "SELECT id FROM schema_migrations WHERE id='015_nvr'",
             [],
@@ -53,7 +58,7 @@ impl Db {
     }
     #[cfg(test)]
     pub fn memory() -> Self {
-        let conn = Connection::open_in_memory().unwrap();
+        let conn = cyberos_sqlite::open_in_memory().unwrap();
         let migration: serde_json::Value =
             serde_json::from_str(include_str!("../../../packages/db/src/migrations/nvr.json"))
                 .unwrap();
@@ -212,14 +217,13 @@ impl Db {
             .collect()
     }
     pub fn used_bytes(&self) -> Result<u64> {
-        Ok(self
-            .lock()?
-            .query_row(
-                "SELECT COALESCE(SUM(size_bytes),0) FROM nvr_segments WHERE status!='deleted'",
-                [],
-                |r| r.get::<_, i64>(0),
-            )?
-            .max(0) as u64)
+        let value = self.lock()?.query_row(
+            "SELECT COALESCE(SUM(size_bytes),0) FROM nvr_segments WHERE status!='deleted'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )?;
+        u64::try_from(value)
+            .map_err(|_| Error::unavailable("NVR database contains an invalid size"))
     }
     pub fn event(&self, event: &NvrEvent, unique_key: &str) -> Result<bool> {
         Ok(self.lock()?.execute(

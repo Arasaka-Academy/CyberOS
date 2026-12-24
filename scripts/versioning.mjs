@@ -14,6 +14,7 @@ const PRODUCT_CARGO_PACKAGES = [
   { manifestPath: "crates/monitor/Cargo.toml", packageName: "cyberos-monitor" },
   { manifestPath: "crates/nvr/Cargo.toml", packageName: "cyberos-nvr" },
   { manifestPath: "crates/photos/Cargo.toml", packageName: "cyberos-photos" },
+  { manifestPath: "crates/status-screen/Cargo.toml", packageName: "cyberos-status-screen" },
   { manifestPath: "crates/terminald/Cargo.toml", packageName: "cyberos-terminald" },
   { manifestPath: "crates/tv-gamepad/Cargo.toml", packageName: "cyberos-tv-gamepad" },
   { manifestPath: "crates/vod-player/Cargo.toml", packageName: "cyberos-vod-player" },

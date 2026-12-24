@@ -1,0 +1,13 @@
+[package]
+name = "cyberos-storage"
+version = "2.4.15"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nix.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

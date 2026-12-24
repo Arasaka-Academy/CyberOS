@@ -1,28 +1,19 @@
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 use std::time::Duration;
 
-use nix::fcntl::OFlag;
-#[cfg(not(target_os = "linux"))]
-use nix::fcntl::openat;
-#[cfg(target_os = "linux")]
-use nix::fcntl::{OpenHow, ResolveFlag, openat2};
-use nix::sys::stat::Mode;
+use cyberos_storage::{
+    FileIdentity as SharedFileIdentity, MountPolicy, RelativePath, SecureRoot, StorageError,
+};
 use serde::Deserialize;
 
 use crate::error::{ErrorCode, IndexerError};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileIdentity {
-    pub device: u64,
-    pub inode: u64,
-    pub size: u64,
-    pub mtime_ns: i64,
-    pub ctime_ns: i64,
-}
+pub type FileIdentity = SharedFileIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountIdentity {
@@ -162,35 +153,19 @@ pub struct DirectoryEntry {
 
 #[derive(Debug)]
 pub struct StoragePoolStorage {
-    root: File,
-    path: PathBuf,
+    root: SecureRoot,
     identity: FileIdentity,
 }
 
 impl StoragePoolStorage {
     pub fn open(path: &Path) -> Result<Self, IndexerError> {
-        let metadata = std::fs::symlink_metadata(path).map_err(IndexerError::storage)?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(IndexerError::invalid_path(
-                "Storage pool must be a real directory",
-            ));
-        }
-        let canonical = std::fs::canonicalize(path).map_err(IndexerError::storage)?;
-        let root = OpenOptions::new()
-            .read(true)
-            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-            .open(&canonical)
-            .map_err(IndexerError::storage)?;
-        let identity = identity(&root.metadata().map_err(IndexerError::storage)?);
-        Ok(Self {
-            root,
-            path: canonical,
-            identity,
-        })
+        let root = SecureRoot::open_path(path, MountPolicy::Optional).map_err(map_storage_error)?;
+        let identity = root.root_identity();
+        Ok(Self { root, identity })
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        self.root.path()
     }
 
     pub fn initial_identity(&self) -> FileIdentity {
@@ -198,62 +173,27 @@ impl StoragePoolStorage {
     }
 
     pub fn verify_unchanged(&self) -> Result<(), IndexerError> {
-        let metadata = std::fs::symlink_metadata(&self.path).map_err(IndexerError::storage)?;
-        if metadata.file_type().is_symlink()
-            || !metadata.is_dir()
-            || identity(&metadata) != self.identity
-        {
-            return Err(IndexerError::new(
-                ErrorCode::SourceChanged,
-                "mount identity changed during indexing",
-                true,
-            ));
-        }
-        Ok(())
+        self.root.verify_unchanged().map_err(map_storage_error)
     }
 
     pub fn open_file(&self, relative: &Path) -> Result<File, IndexerError> {
-        validate_relative_path(relative)?;
-        #[cfg(not(target_os = "linux"))]
-        self.verify_fallback_beneath(relative)?;
-        let file = open_beneath(
-            &self.root,
-            relative,
-            OFlag::O_RDONLY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK,
-            false,
-            &self.path.join(relative),
-        )?;
-        let metadata = file.metadata().map_err(IndexerError::storage)?;
-        if !metadata.is_file() {
-            return Err(IndexerError::invalid_path(
-                "Index source is not a regular file",
-            ));
-        }
-        Ok(file)
+        let relative = RelativePath::try_from(relative).map_err(map_storage_error)?;
+        self.root.open_file(&relative).map_err(map_storage_error)
     }
 
     pub fn open_directory(&self, relative: &Path) -> Result<File, IndexerError> {
-        validate_relative_path(relative)?;
-        #[cfg(not(target_os = "linux"))]
-        self.verify_fallback_beneath(relative)?;
-        open_beneath(
-            &self.root,
-            relative,
-            OFlag::O_RDONLY | OFlag::O_CLOEXEC | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW,
-            true,
-            &self.path.join(relative),
-        )
+        let relative = RelativePath::try_from(relative).map_err(map_storage_error)?;
+        self.root
+            .open_directory(&relative)
+            .map_err(map_storage_error)
     }
 
     pub fn list_directory(&self, relative: &Path) -> Result<Vec<DirectoryEntry>, IndexerError> {
-        let directory = self.open_directory(relative)?;
+        let _directory = self.open_directory(relative)?;
         #[cfg(target_os = "linux")]
-        let descriptor_path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let descriptor_path = PathBuf::from(format!("/proc/self/fd/{}", _directory.as_raw_fd()));
         #[cfg(not(target_os = "linux"))]
-        let descriptor_path = {
-            drop(directory);
-            self.path.join(relative)
-        };
+        let descriptor_path = self.path().join(relative);
         let mut entries = Vec::new();
         for entry in std::fs::read_dir(descriptor_path).map_err(IndexerError::storage)? {
             let entry = entry.map_err(IndexerError::storage)?;
@@ -283,85 +223,33 @@ impl StoragePoolStorage {
     }
 
     pub fn file_identity(file: &File) -> Result<FileIdentity, IndexerError> {
-        file.metadata()
-            .map(|metadata| identity(&metadata))
-            .map_err(IndexerError::storage)
+        SharedFileIdentity::from_file(file).map_err(map_storage_error)
     }
+}
 
-    #[cfg(not(target_os = "linux"))]
-    fn verify_fallback_beneath(&self, relative: &Path) -> Result<(), IndexerError> {
-        let resolved = self
-            .path
-            .join(relative)
-            .canonicalize()
-            .map_err(IndexerError::storage)?;
-        if !resolved.starts_with(&self.path) {
-            return Err(IndexerError::invalid_path(
-                "Resolved path escapes the storage pool",
-            ));
+fn map_storage_error(error: StorageError) -> IndexerError {
+    match error {
+        StorageError::InvalidPoolId(_)
+        | StorageError::InvalidRelativePath(_)
+        | StorageError::NotRegularFile => IndexerError::invalid_path(error.to_string()),
+        StorageError::MountChanged => {
+            IndexerError::new(ErrorCode::SourceChanged, error.to_string(), true)
         }
-        Ok(())
+        other => IndexerError::storage(other),
     }
 }
 
 pub fn validate_relative_path(path: &Path) -> Result<(), IndexerError> {
-    if path.as_os_str().is_empty() || path.is_absolute() {
-        return Err(IndexerError::invalid_path(
-            "Path must be relative to the storage pool",
-        ));
-    }
-    for component in path.components() {
-        if !matches!(component, Component::Normal(_) | Component::CurDir) {
-            return Err(IndexerError::invalid_path("Path traversal is not allowed"));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn open_beneath(
-    root: &File,
-    relative: &Path,
-    flags: OFlag,
-    _directory: bool,
-    _fallback: &Path,
-) -> Result<File, IndexerError> {
-    let how = OpenHow::new().flags(flags).mode(Mode::empty()).resolve(
-        ResolveFlag::RESOLVE_BENEATH
-            | ResolveFlag::RESOLVE_NO_SYMLINKS
-            | ResolveFlag::RESOLVE_NO_MAGICLINKS,
-    );
-    openat2(root, relative, how)
-        .map(File::from)
-        .map_err(IndexerError::storage)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn open_beneath(
-    root: &File,
-    relative: &Path,
-    flags: OFlag,
-    _directory: bool,
-    _fallback: &Path,
-) -> Result<File, IndexerError> {
-    openat(root, relative, flags, Mode::empty())
-        .map(File::from)
-        .map_err(IndexerError::storage)
-}
-
-fn identity(metadata: &std::fs::Metadata) -> FileIdentity {
-    FileIdentity {
-        device: metadata.dev(),
-        inode: metadata.ino(),
-        size: metadata.len(),
-        mtime_ns: metadata.mtime().saturating_mul(1_000_000_000) + metadata.mtime_nsec(),
-        ctime_ns: metadata.ctime().saturating_mul(1_000_000_000) + metadata.ctime_nsec(),
-    }
+    RelativePath::try_from(path)
+        .map(|_| ())
+        .map_err(map_storage_error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
 
     #[test]
     fn rejects_fifo_without_waiting_for_a_writer() {

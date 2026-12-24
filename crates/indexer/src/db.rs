@@ -102,10 +102,15 @@ impl IndexerSettings {
     }
 
     fn validate(self) -> DbResult<Self> {
-        check("scanConcurrency", self.scan_concurrency as u64, 1, 16)?;
+        check(
+            "scanConcurrency",
+            usize_as_u64(self.scan_concurrency)?,
+            1,
+            16,
+        )?;
         check(
             "extractionConcurrency",
-            self.extraction_concurrency as u64,
+            usize_as_u64(self.extraction_concurrency)?,
             1,
             8,
         )?;
@@ -117,7 +122,7 @@ impl IndexerSettings {
         )?;
         check(
             "maxExtractedTextBytes",
-            self.max_extracted_text_bytes as u64,
+            usize_as_u64(self.max_extracted_text_bytes)?,
             64 * 1024,
             16 * 1024 * 1024,
         )?;
@@ -128,8 +133,13 @@ impl IndexerSettings {
             2 * 1024_u64.pow(4),
         )?;
         check("commandTimeoutMs", self.command_timeout_ms, 5_000, 900_000)?;
-        check("maxPdfTextPages", self.max_pdf_text_pages as u64, 1, 5_000)?;
-        check("maxOcrPages", self.max_ocr_pages as u64, 1, 100)?;
+        check(
+            "maxPdfTextPages",
+            usize_as_u64(self.max_pdf_text_pages)?,
+            1,
+            5_000,
+        )?;
+        check("maxOcrPages", usize_as_u64(self.max_ocr_pages)?, 1, 100)?;
         Ok(self)
     }
 }
@@ -152,16 +162,7 @@ impl Db {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(IndexerError::storage)?;
         }
-        let connection = Connection::open(path).map_err(IndexerError::database)?;
-        connection
-            .pragma_update(None, "journal_mode", "WAL")
-            .map_err(IndexerError::database)?;
-        connection
-            .pragma_update(None, "foreign_keys", "ON")
-            .map_err(IndexerError::database)?;
-        connection
-            .pragma_update(None, "busy_timeout", 30_000)
-            .map_err(IndexerError::database)?;
+        let connection = cyberos_sqlite::open(path).map_err(IndexerError::database)?;
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(IndexerError::database)?;
@@ -373,7 +374,7 @@ impl Db {
                     row.get::<_, i64>(3)? != 0,
                     row.get::<_, String>(4)?,
                     row.get::<_, i64>(5)?,
-                    row.get::<_, i64>(6)?.max(0) as u32,
+                    cyberos_sqlite::i64_to_u32_sql(row.get::<_, i64>(6)?, 6)?,
                 )),
             ).map_err(IndexerError::database)?;
             let storage_pool = storage_pools.iter().find(|pool| pool.id == row.1).ok_or_else(|| {
@@ -499,13 +500,15 @@ impl Db {
                     let ctime_ns: Option<i64> = row.get(5)?;
                     Ok(ExistingFile {
                         id: row.get(0)?,
-                        identity: device.map(|device| FileIdentity {
-                            device: device as u64,
-                            inode: inode.unwrap_or_default() as u64,
-                            size: size.unwrap_or_default() as u64,
+                        identity: device.map(|device| -> rusqlite::Result<FileIdentity> {
+                            Ok(FileIdentity {
+                            device: cyberos_sqlite::i64_to_u64_sql(device, 1)?,
+                            inode: cyberos_sqlite::i64_to_u64_sql(inode.unwrap_or_default(), 2)?,
+                            size: cyberos_sqlite::i64_to_u64_sql(size.unwrap_or_default(), 3)?,
                             mtime_ns: mtime_ns.unwrap_or_default(),
                             ctime_ns: ctime_ns.unwrap_or_default(),
-                        }),
+                        })
+                        }).transpose()?,
                         has_content: row.get::<_, i64>(6)? != 0,
                     })
                 },
@@ -653,7 +656,7 @@ impl Db {
             let ids = selected_ids(&transaction, &values.0, &values.1, recursive, None)?;
             delete_ids(&transaction, &ids)?;
             transaction.commit().map_err(IndexerError::database)?;
-            Ok(ids.len() as u64)
+            u64::try_from(ids.len()).map_err(IndexerError::database)
         })
         .await
     }
@@ -697,7 +700,7 @@ impl Db {
                 ).map_err(IndexerError::database)?;
             }
             transaction.commit().map_err(IndexerError::database)?;
-            Ok(ids.len() as u64)
+            u64::try_from(ids.len()).map_err(IndexerError::database)
         }).await
     }
 
@@ -1212,8 +1215,8 @@ impl Db {
                 "UPDATE media_scan_runs SET status = 'completed', scanned = ?, added = ?, updated = ?, removed = ?, \
                  unmatched = ?, current_path = NULL, error = NULL, worker_id = NULL, lease_expires_at = NULL, \
                  finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND worker_id = ?",
-                params![i64_from(entries.len() as u64)?, i64_from(added as u64)?, i64_from(updated as u64)?,
-                    i64_from(removed as u64)?, i64_from(unmatched as u64)?, now, now, task.id, worker_id],
+            params![i64_from_usize(entries.len())?, i64_from_usize(added)?, i64_from_usize(updated)?,
+                    i64_from_usize(removed)?, i64_from_usize(unmatched)?, now, now, task.id, worker_id],
             ).map_err(IndexerError::database)?;
             transaction.commit().map_err(IndexerError::database)
         }).await
@@ -1385,7 +1388,15 @@ fn check(name: &str, value: u64, minimum: u64, maximum: u64) -> DbResult<()> {
 }
 
 fn i64_from(value: u64) -> DbResult<i64> {
-    i64::try_from(value).map_err(IndexerError::database)
+    cyberos_sqlite::u64_to_i64(value).map_err(IndexerError::database)
+}
+
+fn usize_as_u64(value: usize) -> DbResult<u64> {
+    u64::try_from(value).map_err(IndexerError::database)
+}
+
+fn i64_from_usize(value: usize) -> DbResult<i64> {
+    i64_from(usize_as_u64(value)?)
 }
 
 fn now_iso() -> String {

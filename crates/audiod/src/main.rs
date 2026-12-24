@@ -17,10 +17,10 @@ static PROCESS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter("info")
-        .with_target(false)
-        .init();
+    if let Err(error) = cyberos_runtime::init_tracing("info") {
+        eprintln!("could not initialize tracing: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
     match server::run().await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

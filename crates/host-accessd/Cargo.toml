@@ -15,5 +15,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+cyberos-runtime.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true

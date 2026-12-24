@@ -2,6 +2,7 @@ import type { SettingsSectionId } from "../../config/settings.js";
 
 const sectionResources = {
   overview: ["systemInfo"],
+  "status-screen": ["statusScreenSettings", "statusScreenSnapshot"],
   version: ["buildInfo"],
   "model-providers": ["providers"],
   "pi-agent": ["policy"],

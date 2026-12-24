@@ -1,8 +1,12 @@
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(test)]
+use std::fs::OpenOptions;
 #[cfg(target_os = "linux")]
 use std::os::fd::{AsFd, AsRawFd};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+#[cfg(test)]
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::Stdio;
@@ -14,7 +18,6 @@ use nix::fcntl::openat;
 use nix::fcntl::{Flock, FlockArg, OFlag};
 use nix::sys::stat::Mode;
 use nix::sys::stat::mkdirat;
-use nix::sys::statvfs::fstatvfs;
 #[cfg(target_os = "linux")]
 use tokio::process::Command;
 
@@ -23,9 +26,11 @@ use nix::fcntl::{OpenHow, RenameFlags, ResolveFlag, openat2, renameat2};
 
 use crate::db::Task;
 use crate::error::{DownloadError, ErrorCode};
+use cyberos_storage::{MountPolicy, RelativePath, SecureRoot, StorageError, StoragePoolId};
 
 #[derive(Debug)]
 pub struct StorageTarget {
+    pool: SecureRoot,
     directory: File,
     directory_path: PathBuf,
     target_name: OsString,
@@ -34,6 +39,7 @@ pub struct StorageTarget {
 
 #[derive(Debug)]
 pub struct TorrentStorageTarget {
+    pool: SecureRoot,
     directory: File,
     directory_path: PathBuf,
     target_name: OsString,
@@ -82,26 +88,6 @@ impl StorageTarget {
                 false,
             )
         })?;
-        validate_storage_pool_id(&task.storage_pool_id)?;
-        let root = std::fs::canonicalize(data_root).map_err(DownloadError::storage)?;
-        let pool_path = root.join(&task.storage_pool_id);
-        let metadata = std::fs::symlink_metadata(&pool_path).map_err(DownloadError::storage)?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(DownloadError::new(
-                ErrorCode::Storage,
-                "storage pool must be a real directory",
-                false,
-            ));
-        }
-        let mountpoint = std::fs::canonicalize(pool_path).map_err(DownloadError::storage)?;
-        if mountpoint != root.join(&task.storage_pool_id) {
-            return Err(DownloadError::new(
-                ErrorCode::Storage,
-                "storage pool is not a direct child of the CyberOS data root",
-                false,
-            ));
-        }
-        let expected_mount_id = require_exact_mountpoint(&mountpoint, require_mount)?;
         let directory_relative = normalize_relative(Path::new(&task.target_directory));
         if target_name != OsStr::new(&task.target_file_name) {
             return Err(DownloadError::new(
@@ -110,15 +96,14 @@ impl StorageTarget {
                 false,
             ));
         }
-        let mount = OpenOptions::new()
-            .read(true)
-            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-            .open(&mountpoint)
-            .map_err(DownloadError::storage)?;
-        verify_mount_id(&mount, expected_mount_id)?;
-        let directory_path = mountpoint.join(&directory_relative);
-        let directory = open_directory_beneath(&mount, &directory_relative, &directory_path)?;
+        let (pool, directory, directory_path) = open_storage_directory(
+            data_root,
+            &task.storage_pool_id,
+            &directory_relative,
+            require_mount,
+        )?;
         Ok(Self {
+            pool,
             directory,
             directory_path,
             target_name: target_name.to_owned(),
@@ -211,8 +196,7 @@ impl StorageTarget {
     }
 
     pub fn available_bytes(&self) -> Result<u64, DownloadError> {
-        let stats = fstatvfs(&self.directory).map_err(DownloadError::storage)?;
-        Ok(block_count_to_u64(stats.blocks_available()).saturating_mul(stats.fragment_size()))
+        self.pool.available_bytes().map_err(map_storage_error)
     }
 
     pub async fn prepare_publish(
@@ -364,36 +348,15 @@ impl TorrentStorageTarget {
                 false,
             ));
         }
-        validate_storage_pool_id(&task.storage_pool_id)?;
-        let root = std::fs::canonicalize(data_root).map_err(DownloadError::storage)?;
-        let pool_path = root.join(&task.storage_pool_id);
-        let metadata = std::fs::symlink_metadata(&pool_path).map_err(DownloadError::storage)?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(DownloadError::new(
-                ErrorCode::Storage,
-                "storage pool must be a real directory",
-                false,
-            ));
-        }
-        let mountpoint = std::fs::canonicalize(pool_path).map_err(DownloadError::storage)?;
-        if mountpoint != root.join(&task.storage_pool_id) {
-            return Err(DownloadError::new(
-                ErrorCode::Storage,
-                "storage pool is not a direct child of the CyberOS data root",
-                false,
-            ));
-        }
-        let expected_mount_id = require_exact_mountpoint(&mountpoint, require_mount)?;
         let directory_relative = normalize_relative(Path::new(&task.target_directory));
-        let mount = OpenOptions::new()
-            .read(true)
-            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-            .open(&mountpoint)
-            .map_err(DownloadError::storage)?;
-        verify_mount_id(&mount, expected_mount_id)?;
-        let directory_path = mountpoint.join(&directory_relative);
-        let directory = open_directory_beneath(&mount, &directory_relative, &directory_path)?;
+        let (pool, directory, directory_path) = open_storage_directory(
+            data_root,
+            &task.storage_pool_id,
+            &directory_relative,
+            require_mount,
+        )?;
         Ok(Self {
+            pool,
             directory,
             directory_path,
             target_name: target_name.to_owned(),
@@ -435,8 +398,7 @@ impl TorrentStorageTarget {
     }
 
     pub fn available_bytes(&self) -> Result<u64, DownloadError> {
-        let stats = fstatvfs(&self.directory).map_err(DownloadError::storage)?;
-        Ok(block_count_to_u64(stats.blocks_available()).saturating_mul(stats.fragment_size()))
+        self.pool.available_bytes().map_err(map_storage_error)
     }
 
     pub fn final_path(&self) -> PathBuf {
@@ -554,6 +516,50 @@ fn path_exists(path: &Path) -> Result<bool, DownloadError> {
     }
 }
 
+fn open_storage_directory(
+    data_root: &Path,
+    storage_pool_id: &str,
+    relative: &Path,
+    require_mount: bool,
+) -> Result<(SecureRoot, File, PathBuf), DownloadError> {
+    let pool_id = StoragePoolId::try_from(storage_pool_id).map_err(map_storage_error)?;
+    let pool = SecureRoot::open(
+        data_root,
+        &pool_id,
+        if require_mount {
+            MountPolicy::Required
+        } else {
+            MountPolicy::Optional
+        },
+    )
+    .map_err(map_storage_error)?;
+    let relative_path = if relative == Path::new(".") {
+        RelativePath::root()
+    } else {
+        RelativePath::try_from(relative).map_err(map_storage_error)?
+    };
+    let directory = pool
+        .open_directory(&relative_path)
+        .map_err(map_storage_error)?;
+    let directory_path = pool.path().join(relative);
+    Ok((pool, directory, directory_path))
+}
+
+fn map_storage_error(error: StorageError) -> DownloadError {
+    let message = error.to_string();
+    match error {
+        StorageError::InvalidPoolId(_)
+        | StorageError::InvalidRelativePath(_)
+        | StorageError::NotDirectory
+        | StorageError::NotRegularFile => DownloadError::new(ErrorCode::Storage, message, false),
+        StorageError::MountRequired
+        | StorageError::UnsupportedMount
+        | StorageError::MountChanged => DownloadError::new(ErrorCode::Storage, message, true),
+        StorageError::Nix(error) => DownloadError::storage(error),
+        StorageError::Io(error) => DownloadError::storage(error),
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn rename_directory_no_replace(
     directory: &File,
@@ -582,10 +588,6 @@ fn rename_directory_no_replace(
     std::fs::rename(directory_path.join(source), target_path).map_err(DownloadError::storage)
 }
 
-fn block_count_to_u64<T: Into<u64>>(block_count: T) -> u64 {
-    block_count.into()
-}
-
 fn validate_relative_path(path: &Path) -> Result<(), DownloadError> {
     if path.is_absolute()
         || path
@@ -595,107 +597,6 @@ fn validate_relative_path(path: &Path) -> Result<(), DownloadError> {
         return Err(DownloadError::new(
             ErrorCode::Storage,
             "download path must remain beneath its storage pool",
-            false,
-        ));
-    }
-    Ok(())
-}
-
-fn require_exact_mountpoint(_path: &Path, required: bool) -> Result<Option<u64>, DownloadError> {
-    if !required {
-        return Ok(None);
-    }
-    #[cfg(target_os = "linux")]
-    {
-        // systemd may stack a writable bind mount over the pool mount. Resolve
-        // the visible mount through a descriptor instead of trusting table order.
-        // The caller opens it again and verifies this ID to detect replacement.
-        let mount = OpenOptions::new()
-            .read(true)
-            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-            .open(_path)
-            .map_err(DownloadError::storage)?;
-        let visible_id = read_mount_id(&mount)?;
-        let mountinfo =
-            std::fs::read_to_string("/proc/self/mountinfo").map_err(DownloadError::storage)?;
-        if let Some(mount_id) = exact_mount_id(&mountinfo, _path, visible_id) {
-            return Ok(Some(mount_id));
-        }
-    }
-    Err(DownloadError::new(
-        ErrorCode::Storage,
-        "storage pool is not mounted",
-        true,
-    ))
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn exact_mount_id(mountinfo: &str, path: &Path, visible_id: u64) -> Option<u64> {
-    mountinfo.lines().find_map(|line| {
-        let mut fields = line.split_whitespace();
-        let mount_id = fields.next()?.parse().ok()?;
-        let mountpoint = fields.nth(3).map(unescape_mount_field)?;
-        (mount_id == visible_id && Path::new(&mountpoint) == path).then_some(mount_id)
-    })
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn unescape_mount_field(value: &str) -> String {
-    value
-        .replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-        .replace("\\134", "\\")
-}
-
-#[cfg(target_os = "linux")]
-fn read_mount_id(file: &File) -> Result<u64, DownloadError> {
-    let fdinfo = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))
-        .map_err(DownloadError::storage)?;
-    fdinfo
-        .lines()
-        .find_map(|line| line.strip_prefix("mnt_id:").map(str::trim))
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| {
-            DownloadError::new(
-                ErrorCode::Storage,
-                "storage pool descriptor has no mount identity",
-                true,
-            )
-        })
-}
-
-#[cfg(target_os = "linux")]
-fn verify_mount_id(file: &File, expected: Option<u64>) -> Result<(), DownloadError> {
-    let Some(expected) = expected else {
-        return Ok(());
-    };
-    if read_mount_id(file)? == expected {
-        Ok(())
-    } else {
-        Err(DownloadError::new(
-            ErrorCode::Storage,
-            "storage pool mount changed while opening the download target",
-            true,
-        ))
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn verify_mount_id(_file: &File, _expected: Option<u64>) -> Result<(), DownloadError> {
-    Ok(())
-}
-
-fn validate_storage_pool_id(storage_pool_id: &str) -> Result<(), DownloadError> {
-    let path = Path::new(storage_pool_id);
-    if storage_pool_id.is_empty()
-        || path.is_absolute()
-        || path.components().count() != 1
-        || !matches!(path.components().next(), Some(Component::Normal(_)))
-    {
-        return Err(DownloadError::new(
-            ErrorCode::Storage,
-            "invalid storage pool id",
             false,
         ));
     }
@@ -720,42 +621,6 @@ fn normalize_relative(path: &Path) -> PathBuf {
     } else {
         normalized
     }
-}
-
-#[cfg(target_os = "linux")]
-fn open_directory_beneath(
-    mount: &File,
-    relative: &Path,
-    _fallback: &Path,
-) -> Result<File, DownloadError> {
-    let path = if relative.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        relative
-    };
-    let how = OpenHow::new()
-        .flags(OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC)
-        .resolve(
-            ResolveFlag::RESOLVE_BENEATH
-                | ResolveFlag::RESOLVE_NO_SYMLINKS
-                | ResolveFlag::RESOLVE_NO_MAGICLINKS
-                | ResolveFlag::RESOLVE_NO_XDEV,
-        );
-    openat2(mount, path, how)
-        .map(File::from)
-        .map_err(DownloadError::storage)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn open_directory_beneath(
-    _mount: &File,
-    _relative: &Path,
-    fallback: &Path,
-) -> Result<File, DownloadError> {
-    OpenOptions::new()
-        .read(true)
-        .open(fallback)
-        .map_err(DownloadError::storage)
 }
 
 #[cfg(target_os = "linux")]
@@ -881,13 +746,22 @@ mod tests {
     #[test]
     fn rejects_fifo_without_waiting_for_a_writer() {
         let directory = tempfile::tempdir().unwrap();
+        let pool_path = directory.path().join("pool");
+        std::fs::create_dir(&pool_path).unwrap();
+        let pool = SecureRoot::open(
+            directory.path(),
+            &StoragePoolId::try_from("pool").unwrap(),
+            MountPolicy::Optional,
+        )
+        .unwrap();
         let target = StorageTarget {
-            directory: File::open(directory.path()).unwrap(),
-            directory_path: directory.path().to_path_buf(),
+            pool,
+            directory: File::open(&pool_path).unwrap(),
+            directory_path: pool_path.clone(),
             target_name: "source.fifo".into(),
             partial_name: "source.fifo".into(),
         };
-        let path = directory.path().join("source.fifo");
+        let path = pool_path.join("source.fifo");
         nix::unistd::mkfifo(
             &path,
             nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
@@ -924,57 +798,6 @@ mod tests {
         assert!(validate_relative_path(Path::new("downloads/file.bin")).is_ok());
         assert!(validate_relative_path(Path::new("../file.bin")).is_err());
         assert!(validate_relative_path(Path::new("/tmp/file.bin")).is_err());
-    }
-
-    #[test]
-    fn accepts_only_single_component_storage_pool_ids() {
-        assert!(validate_storage_pool_id("pool-a").is_ok());
-        assert!(validate_storage_pool_id("../pool-a").is_err());
-        assert!(validate_storage_pool_id("nested/pool-a").is_err());
-        assert!(validate_storage_pool_id("").is_err());
-    }
-
-    #[test]
-    fn recognizes_only_the_exact_pool_mountpoint() {
-        let mountinfo = concat!(
-            "22 1 8:1 / / rw - ext4 /dev/root rw\n",
-            "23 22 8:2 / /cyberos/data/My\\040Pool rw - ext4 /dev/sda1 rw\n",
-        );
-        assert_eq!(
-            exact_mount_id(mountinfo, Path::new("/cyberos/data/My Pool"), 23),
-            Some(23)
-        );
-        assert_eq!(
-            exact_mount_id(mountinfo, Path::new("/cyberos/data/My Pool/nested"), 23),
-            None
-        );
-        assert_eq!(
-            exact_mount_id(mountinfo, Path::new("/cyberos/data/My Pool"), 22),
-            None
-        );
-    }
-
-    #[test]
-    fn selects_the_opened_mount_identity_among_stacked_systemd_mounts() {
-        let mountinfo = concat!(
-            "1074 1040 0:46 / /cyberos/data/pool1 rw - btrfs /dev/md127 rw\n",
-            "1075 1040 259:2 /cyberos/data /cyberos/data rw - ext4 /dev/nvme0n1p2 rw\n",
-            "1076 1075 0:46 / /cyberos/data/pool1 rw - btrfs /dev/md127 rw\n",
-        );
-        let pool = Path::new("/cyberos/data/pool1");
-        assert_eq!(exact_mount_id(mountinfo, pool, 1076), Some(1076));
-        assert_eq!(exact_mount_id(mountinfo, pool, 1074), Some(1074));
-        assert_eq!(exact_mount_id(mountinfo, pool, 1075), None);
-        assert_eq!(exact_mount_id(mountinfo, pool, 1077), None);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn rejects_descriptor_mount_identity_changes() {
-        let directory = File::open("/").unwrap();
-        let id = read_mount_id(&directory).unwrap();
-        verify_mount_id(&directory, Some(id)).unwrap();
-        assert!(verify_mount_id(&directory, Some(id + 1)).is_err());
     }
 
     #[test]

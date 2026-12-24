@@ -17,6 +17,7 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 zbus.workspace = true
 sd-notify.workspace = true
+cyberos-runtime.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

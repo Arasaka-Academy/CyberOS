@@ -7,7 +7,7 @@
 import { Button as UiButton, DialogHeader, Input, InputGroup, Notice } from "@cyberos/ui";
 import { Component, Suspense, lazy, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, AudioLines, Bot, Bluetooth, BellRing, Database, Download, Folder, Film, HardDrive, Image as ImageIcon, Images, KeyRound, Network, MonitorCog, UserRound, ChartNoAxesCombined, ArchiveRestore, Package, Search, Server, Share2, ShieldCheck, Settings, Video, Wifi, X } from "lucide-react";
+import { Activity, AudioLines, Bot, Bluetooth, BellRing, Database, Download, Folder, Film, HardDrive, Image as ImageIcon, Images, KeyRound, Network, MonitorCog, UserRound, ChartNoAxesCombined, ArchiveRestore, Package, Search, ScreenShare, Server, Share2, ShieldCheck, Settings, Video, Wifi, X } from "lucide-react";
 import { ModalPortal } from "../common/ModalPortal.js";
 import { BrandLogo } from "../common/BrandLogo.js";
 import { useContentReveal } from "../common/useContentReveal.js";
@@ -237,6 +237,8 @@ function settingsSectionIcon(section: SettingsSectionId) {
   switch (section) {
     case "overview":
       return <HardDrive aria-hidden="true" size={16} />;
+    case "status-screen":
+      return <ScreenShare aria-hidden="true" size={16} />;
     case "notifications":
       return <BellRing aria-hidden="true" size={16} />;
     case "system-profile":

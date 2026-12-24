@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+clap.workspace = true
 futures-util.workspace = true
 lofty = "0.25.5"
 nix.workspace = true
@@ -29,6 +30,10 @@ unicode-normalization.workspace = true
 url.workspace = true
 uuid.workspace = true
 zip.workspace = true
+cyberos-storage.workspace = true
+cyberos-sqlite.workspace = true
+
+cyberos-runtime.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

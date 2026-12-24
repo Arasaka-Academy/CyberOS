@@ -22,5 +22,8 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 cyberos-monitoring-contracts.workspace = true
 
+cyberos-runtime.workspace = true
+cyberos-sqlite.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true

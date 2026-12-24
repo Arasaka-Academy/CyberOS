@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cyberos_monitoring_contracts::SamplingIntervals;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 
 use crate::domain::config::{MonitorConfig, MonitoringConfig};
@@ -91,9 +91,14 @@ fn load_monitoring_settings(path: &Path) -> Result<MonitoringConfig, MonitorErro
     if !path.exists() {
         return Ok(MonitoringConfig::default());
     }
-    let connection = Connection::open_with_flags(
+    let connection = cyberos_sqlite::open_with_options(
         path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        cyberos_sqlite::ConnectionOptions {
+            access: cyberos_sqlite::AccessMode::ReadOnly,
+            busy_timeout: std::time::Duration::from_secs(5),
+            wal: false,
+            no_mutex: true,
+        },
     )?;
     let value = connection
         .query_row(
@@ -152,6 +157,7 @@ fn config_error(name: &str) -> MonitorError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::Connection;
 
     #[test]
     fn loads_paths_and_missing_setting_defaults() {

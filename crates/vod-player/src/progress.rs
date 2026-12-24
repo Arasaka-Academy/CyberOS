@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use cyberos_sqlite::{AccessMode, ConnectionOptions};
+use rusqlite::{Connection, OptionalExtension, params};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -199,16 +200,16 @@ impl ProgressStore {
 }
 
 fn open_existing(path: &Path) -> Result<Connection, VodError> {
-    let connection = Connection::open_with_flags(
+    cyberos_sqlite::open_with_options(
         path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ConnectionOptions {
+            access: AccessMode::ReadWrite,
+            busy_timeout: Duration::from_secs(30),
+            wal: false,
+            no_mutex: true,
+        },
     )
-    .map_err(database_error)?;
-    connection
-        .pragma_update(None, "foreign_keys", "ON")
-        .and_then(|_| connection.pragma_update(None, "busy_timeout", 30_000))
-        .map_err(database_error)?;
-    Ok(connection)
+    .map_err(database_error)
 }
 
 fn database_error(error: rusqlite::Error) -> VodError {

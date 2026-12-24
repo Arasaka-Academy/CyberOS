@@ -327,6 +327,7 @@ if command -v systemctl >/dev/null 2>&1; then
     cyberos-hostd.service \
     cyberos-terminald.service \
     cyberos-api.service \
+    cyberos-status-screen.service \
     cyberos-vod-player.service \
     cyberos-media-streamer.service \
     cyberos-monitor.service \
@@ -342,6 +343,7 @@ if command -v systemctl >/dev/null 2>&1; then
   systemctl restart cyberos-hostd.service cyberos-terminald.service
   systemctl restart cyberos-host-accessd.service
   systemctl restart cyberos-api.service
+  systemctl restart cyberos-status-screen.service
   systemctl restart cyberos-vod-player.service cyberos-media-streamer.service
   systemctl restart cyberos-nvr.service
   systemctl restart cyberos-audiod.service

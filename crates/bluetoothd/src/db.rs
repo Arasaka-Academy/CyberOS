@@ -30,10 +30,7 @@ pub struct Settings {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self, TransferError> {
-        let connection = Connection::open(path)?;
-        connection.pragma_update(None, "journal_mode", "WAL")?;
-        connection.pragma_update(None, "foreign_keys", "ON")?;
-        connection.pragma_update(None, "busy_timeout", 30_000)?;
+        let connection = cyberos_sqlite::open(path)?;
         Ok(Self(Arc::new(Mutex::new(connection))))
     }
 

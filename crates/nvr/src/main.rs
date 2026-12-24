@@ -4,15 +4,17 @@ use cyberos_nvr::{
 };
 use std::{os::unix::fs::PermissionsExt, time::Duration};
 #[tokio::main]
-async fn main() {
+async fn main() -> std::process::ExitCode {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
+    if let Err(error) = cyberos_runtime::init_tracing("info") {
+        eprintln!("could not initialize tracing: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
     if let Err(error) = run().await {
         tracing::error!(reason=%error.message,"NVR stopped");
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
     }
+    std::process::ExitCode::SUCCESS
 }
 async fn run() -> cyberos_nvr::error::Result<()> {
     let config = Config::load()?;

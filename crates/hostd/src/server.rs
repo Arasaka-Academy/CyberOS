@@ -3,6 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::BytesMut;
+use cyberos_ipc::{decode_frame, encode_frame};
 use nix::unistd::{Gid, Group, chown};
 #[cfg(test)]
 use serde_json::Value;
@@ -295,7 +297,7 @@ async fn handle_connection(
 }
 
 async fn read_frame(stream: &mut UnixStream) -> Result<Vec<u8>, HostdError> {
-    let mut data = Vec::new();
+    let mut data = BytesMut::new();
     timeout(FRAME_TIMEOUT, async {
         loop {
             let mut chunk = [0_u8; 8192];
@@ -317,48 +319,59 @@ async fn read_frame(stream: &mut UnixStream) -> Result<Vec<u8>, HostdError> {
     .await
     .map_err(|_| HostdError::new(408, ErrorCode::Timeout, "hostd request frame timed out"))??;
 
-    if !data.ends_with(b"\n") {
+    let frame = decode_frame(&mut data, MAX_FRAME_BYTES).map_err(|error| {
+        if error.to_string().contains("exceeds configured limit") {
+            HostdError::new(
+                413,
+                ErrorCode::OutputTooLarge,
+                "hostd request frame is too large",
+            )
+        } else {
+            HostdError::new(
+                400,
+                ErrorCode::ProtocolError,
+                "hostd accepts exactly one JSONL request frame",
+            )
+        }
+    })?;
+    let Some(frame) = frame else {
         return Err(HostdError::new(
             400,
             ErrorCode::ProtocolError,
             "hostd request must end with a newline",
         ));
-    }
-    data.pop();
-    if data.ends_with(b"\r") {
-        data.pop();
-    }
-    if data.is_empty() || data.contains(&b'\n') || data.len() > MAX_FRAME_BYTES {
+    };
+    if !data.is_empty() {
         return Err(HostdError::new(
             400,
             ErrorCode::ProtocolError,
             "hostd accepts exactly one JSONL request frame",
         ));
     }
-    Ok(data)
+    Ok(frame)
 }
 
 async fn write_response(
     stream: &mut UnixStream,
     response: &ResponseEnvelope,
 ) -> Result<(), HostdError> {
-    let mut payload = serde_json::to_vec(response).map_err(|_| {
-        HostdError::new(500, ErrorCode::Internal, "Could not encode hostd response")
-    })?;
-    if payload.len() > MAX_FRAME_BYTES {
-        payload = serde_json::to_vec(&ResponseEnvelope::failure(
-            response.id.clone(),
-            HostdError::new(
-                502,
-                ErrorCode::OutputTooLarge,
-                "hostd response is too large",
+    let payload = match encode_frame(response, MAX_FRAME_BYTES) {
+        Ok(payload) => payload,
+        Err(_) => encode_frame(
+            &ResponseEnvelope::failure(
+                response.id.clone(),
+                HostdError::new(
+                    502,
+                    ErrorCode::OutputTooLarge,
+                    "hostd response is too large",
+                ),
             ),
-        ))
+            MAX_FRAME_BYTES,
+        )
         .map_err(|_| {
             HostdError::new(500, ErrorCode::Internal, "Could not encode hostd response")
-        })?;
-    }
-    payload.push(b'\n');
+        })?,
+    };
     timeout(RESPONSE_TIMEOUT, async {
         stream.write_all(&payload).await?;
         stream.shutdown().await?;

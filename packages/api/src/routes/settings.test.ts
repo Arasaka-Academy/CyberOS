@@ -31,6 +31,43 @@ afterEach(async () => {
 });
 
 describe("settings routes", () => {
+  it("returns and persists status screen settings with strict validation", async () => {
+    const server = createServer(db);
+    const initial = await server.inject({ method: "GET", url: "/api/settings/status-screen" });
+    expect(initial.statusCode).toBe(200);
+    expect(initial.json().settings).toMatchObject({
+      enabled: false,
+      bus: "/dev/i2c-0",
+      address: 0x3c,
+      brightness: 127,
+      refreshIntervalMs: 2000,
+      pages: expect.arrayContaining([
+        expect.objectContaining({ id: "overview", widgets: expect.arrayContaining([expect.objectContaining({ type: "cpu" })]) })
+      ])
+    });
+
+    const saved = await server.inject({
+      method: "PATCH",
+      url: "/api/settings/status-screen",
+      payload: { enabled: true, address: 0x3d, brightness: 220, refreshIntervalMs: 5000 }
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().settings).toMatchObject({ enabled: true, address: 0x3d, brightness: 220, refreshIntervalMs: 5000 });
+    expect(Date.parse(saved.json().settings.updatedAt)).toBeGreaterThan(0);
+
+    for (const payload of [
+      { unknown: true },
+      { address: 0x02 },
+      { brightness: 256 },
+      { refreshIntervalMs: 499 },
+      { pages: [{ id: "bad", title: "Bad", durationSeconds: 1, widgets: [] }] }
+    ]) {
+      expect((await server.inject({ method: "PATCH", url: "/api/settings/status-screen", payload })).statusCode).toBe(400);
+    }
+    expect((await server.inject({ method: "GET", url: "/api/settings/status-screen" })).json().settings).toMatchObject({ enabled: true, address: 0x3d });
+    await server.close();
+  });
+
   it("saves TV idle settings without changing host mode and preserves output fields", async () => {
     const apply = vi.fn(async () => undefined);
     const server = createServer(db, { apply });

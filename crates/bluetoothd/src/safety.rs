@@ -3,6 +3,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use cyberos_storage::{MountPolicy, SecureRoot, StorageError, StoragePoolId};
 use nix::fcntl::{OFlag, openat};
 use nix::sys::stat::Mode;
 use nix::sys::statvfs::statvfs;
@@ -134,70 +135,29 @@ pub fn storage_pool_path(
     storage_pool_id: &str,
     require_mount: bool,
 ) -> Result<PathBuf, TransferError> {
-    let id = Path::new(storage_pool_id);
-    if storage_pool_id.is_empty()
-        || id.is_absolute()
-        || id.components().count() != 1
-        || !matches!(id.components().next(), Some(Component::Normal(_)))
-    {
-        return Err(TransferError(
-            "Invalid Bluetooth storage pool id".to_owned(),
-        ));
-    }
-    let data_root = std::fs::canonicalize(data_root)
-        .map_err(|_| TransferError("CyberOS data root is unavailable".to_owned()))?;
-    let requested = data_root.join(id);
-    let metadata = std::fs::symlink_metadata(&requested)
-        .map_err(|_| TransferError("Bluetooth storage pool is unavailable".to_owned()))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(TransferError(
-            "Bluetooth storage pool must be a real directory".to_owned(),
-        ));
-    }
-    let pool = std::fs::canonicalize(&requested)
-        .map_err(|_| TransferError("Bluetooth storage pool is unavailable".to_owned()))?;
-    if pool != requested {
-        return Err(TransferError(
-            "Bluetooth storage pool is not a direct child of the CyberOS data root".to_owned(),
-        ));
-    }
-    require_exact_mountpoint(&pool, require_mount)?;
-    Ok(pool)
+    let id = StoragePoolId::try_from(storage_pool_id).map_err(map_storage_error)?;
+    let pool = SecureRoot::open(
+        data_root,
+        &id,
+        if require_mount {
+            MountPolicy::Required
+        } else {
+            MountPolicy::Optional
+        },
+    )
+    .map_err(map_storage_error)?;
+    Ok(pool.path().to_owned())
 }
 
-fn require_exact_mountpoint(_path: &Path, required: bool) -> Result<(), TransferError> {
-    if !required {
-        return Ok(());
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let mountinfo = std::fs::read_to_string("/proc/self/mountinfo")?;
-        if has_exact_mountpoint(&mountinfo, _path) {
-            return Ok(());
+fn map_storage_error(error: StorageError) -> TransferError {
+    TransferError(match error {
+        StorageError::InvalidPoolId(_) => "Invalid Bluetooth storage pool id".to_owned(),
+        StorageError::NotDirectory => "Bluetooth storage pool must be a real directory".to_owned(),
+        StorageError::MountRequired | StorageError::UnsupportedMount => {
+            "Bluetooth storage pool is not mounted".to_owned()
         }
-    }
-    Err(TransferError(
-        "Bluetooth storage pool is not mounted".to_owned(),
-    ))
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn has_exact_mountpoint(mountinfo: &str, path: &Path) -> bool {
-    mountinfo.lines().any(|line| {
-        line.split_whitespace()
-            .nth(4)
-            .map(unescape_mount_field)
-            .is_some_and(|mountpoint| Path::new(&mountpoint) == path)
+        other => other.to_string(),
     })
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn unescape_mount_field(value: &str) -> String {
-    value
-        .replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-        .replace("\\134", "\\")
 }
 
 pub fn ensure_available_space(directory: &Path, required: u64) -> Result<(), TransferError> {
@@ -378,21 +338,5 @@ mod tests {
         );
         assert!(storage_pool_path(&data_root, "../media", false).is_err());
         assert!(storage_pool_path(&data_root, "missing", false).is_err());
-    }
-
-    #[test]
-    fn recognizes_only_the_exact_pool_mountpoint() {
-        let mountinfo = concat!(
-            "22 1 8:1 / / rw - ext4 /dev/root rw\n",
-            "23 22 8:2 / /cyberos/data/My\\040Pool rw - ext4 /dev/sda1 rw\n",
-        );
-        assert!(has_exact_mountpoint(
-            mountinfo,
-            Path::new("/cyberos/data/My Pool")
-        ));
-        assert!(!has_exact_mountpoint(
-            mountinfo,
-            Path::new("/cyberos/data/My Pool/inbox")
-        ));
     }
 }

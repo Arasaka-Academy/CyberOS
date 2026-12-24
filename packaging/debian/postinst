@@ -12,6 +12,9 @@ if [ "$1" = "configure" ]; then
   if ! getent group cyberos >/dev/null; then
     addgroup --system cyberos
   fi
+  if ! getent group i2c >/dev/null; then
+    addgroup --system i2c
+  fi
   if ! id cyberos >/dev/null 2>&1; then
     adduser --system --ingroup cyberos --home /home/cyberos --no-create-home --shell /bin/bash cyberos
   fi
@@ -44,6 +47,7 @@ if [ "$1" = "configure" ]; then
 
   chown -R root:root /cyberos/state/hostd /cyberos/system-backups/permissions
   usermod --shell /bin/bash cyberos
+  usermod --append --groups i2c cyberos
   usermod --home /cyberos/home/share cyberos-share
 
   CYBEROS_LOCALE=${CYBEROS_LOCALE:-C.UTF-8} \

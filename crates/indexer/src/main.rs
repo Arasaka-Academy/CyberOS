@@ -1,18 +1,16 @@
 use std::process::ExitCode;
 
+use clap::{Parser, error::ErrorKind};
 use cyberos_indexer::config::Config;
 use cyberos_indexer::error::{ErrorCode, IndexerError};
 use cyberos_indexer::{Indexer, OnceOptions};
-use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .init();
+    if let Err(error) = cyberos_runtime::init_tracing("info") {
+        eprintln!("could not initialize tracing: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -29,16 +27,7 @@ async fn run() -> Result<(), IndexerError> {
     };
     let indexer = Indexer::new(Config::load()?)?;
     let shutdown = indexer.shutdown_token();
-    tokio::spawn(async move {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .expect("SIGTERM handler");
-        let mut interrupt =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-                .expect("SIGINT handler");
-        tokio::select! { _ = terminate.recv() => {}, _ = interrupt.recv() => {} }
-        shutdown.cancel();
-    });
+    let _shutdown_handler = cyberos_runtime::install_shutdown(shutdown);
     indexer.run(once).await
 }
 
@@ -48,43 +37,39 @@ enum RunMode {
     Run(Option<OnceOptions>),
 }
 
+#[derive(Debug, Parser)]
+#[command(name = "cyberos-indexer", disable_version_flag = true)]
+struct Cli {
+    /// Run one bounded indexing pass and exit.
+    #[arg(long)]
+    once: bool,
+    /// Include descendants of the selected path during a one-shot run.
+    #[arg(long, requires = "once")]
+    recursive: bool,
+    /// Restrict a one-shot run to one storage pool.
+    #[arg(long, value_name = "STORAGE_POOL_ID", requires = "once")]
+    storage_pool: Option<String>,
+    /// Restrict a one-shot run to a relative path.
+    #[arg(long, requires = "once")]
+    path: Option<String>,
+}
+
 fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<RunMode, IndexerError> {
-    let mut once = false;
-    let mut options = OnceOptions::default();
-    let mut arguments = arguments.into_iter();
-    while let Some(argument) = arguments.next() {
-        match argument.as_str() {
-            "--once" => once = true,
-            "--recursive" => options.recursive = true,
-            "--storage-pool" => {
-                options.storage_pool_id = Some(
-                    arguments
-                        .next()
-                        .ok_or_else(|| invalid_argument("--storage-pool requires a value"))?,
-                )
-            }
-            "--path" => {
-                options.path = Some(
-                    arguments
-                        .next()
-                        .ok_or_else(|| invalid_argument("--path requires a value"))?,
-                )
-            }
-            "--help" | "-h" => {
-                println!(
-                    "Usage: cyberos-indexer [--once [--storage-pool STORAGE_POOL_ID] [--path PATH] [--recursive]]"
-                );
-                return Ok(RunMode::Help);
-            }
-            _ => return Err(invalid_argument(format!("Unknown argument: {argument}"))),
+    let arguments = std::iter::once("cyberos-indexer".to_owned()).chain(arguments);
+    let cli = match Cli::try_parse_from(arguments) {
+        Ok(cli) => cli,
+        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
+            print!("{error}");
+            return Ok(RunMode::Help);
         }
-    }
-    if !once && (options.storage_pool_id.is_some() || options.path.is_some() || options.recursive) {
-        return Err(invalid_argument(
-            "--storage-pool, --path and --recursive require --once",
-        ));
-    }
-    Ok(RunMode::Run(once.then_some(options)))
+        Err(error) => return Err(invalid_argument(error.to_string())),
+    };
+    let options = OnceOptions {
+        storage_pool_id: cli.storage_pool,
+        path: cli.path,
+        recursive: cli.recursive,
+    };
+    Ok(RunMode::Run(cli.once.then_some(options)))
 }
 
 fn invalid_argument(message: impl Into<String>) -> IndexerError {

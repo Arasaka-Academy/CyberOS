@@ -26,6 +26,7 @@ cyberos-nvr.service: 启动网络录像进程。
 cyberos-photos-embeddings.service: 启动 Node 照片向量计算 worker。
 cyberos-photos.service: 启动原生照片媒体 worker。
 cyberos-state-init.service: 初始化状态数据库，供依赖服务启动。
+cyberos-status-screen.service: 以非 root 用户通过 I2C 驱动 SH1107 OLED 状态屏。
 cyberos-tailscale-forwarding.service: 存在配置时应用 Tailscale 网关转发。
 cyberos-terminald.service: 启动原生终端进程。
 cyberos-tv-cec.service: 随 TV target 提供 HDMI-CEC 遥控输入。

@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 nix.workspace = true
 rusqlite.workspace = true
+cyberos-sqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -17,6 +18,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 zbus.workspace = true
+
+cyberos-runtime.workspace = true
+cyberos-storage.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

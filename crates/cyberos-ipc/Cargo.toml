@@ -1,0 +1,12 @@
+[package]
+name = "cyberos-ipc"
+version = "2.4.15"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio-util = { workspace = true, features = ["codec"] }

@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::env;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +17,6 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
-use tracing_subscriber::EnvFilter;
 
 const MAX_CONTROL_BYTES: usize = 16 * 1024;
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -49,13 +49,18 @@ struct ControlResponse {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-    run(Config::from_env()).await
+async fn main() -> ExitCode {
+    if let Err(error) = cyberos_runtime::init_tracing("info") {
+        eprintln!("could not initialize tracing: {error}");
+        return ExitCode::FAILURE;
+    }
+    match run(Config::from_env()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "host access control stopped");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {

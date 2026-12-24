@@ -1,16 +1,12 @@
 use std::process::ExitCode;
 
 use cyberos_monitor::{MonitorConfig, MonitorService};
-use tracing_subscriber::EnvFilter;
-
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .init();
+    if let Err(error) = cyberos_runtime::init_tracing("info") {
+        eprintln!("could not initialize tracing: {error}");
+        return ExitCode::FAILURE;
+    }
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -22,6 +18,6 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), cyberos_monitor::error::MonitorError> {
     let service = MonitorService::new(MonitorConfig::load()?);
-    cyberos_monitor::runtime::signals::install(service.shutdown_token());
+    let _shutdown_handler = cyberos_runtime::install_shutdown(service.shutdown_token());
     service.run().await
 }

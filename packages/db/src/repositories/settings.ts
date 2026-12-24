@@ -22,7 +22,8 @@ import type {
   ShareSettingsRecord,
   SystemProfileSettingsRecord,
   SystemProxySettingsRecord,
-  VmSettingsRecord
+  VmSettingsRecord,
+  StatusScreenSettingsRecord
 } from "@cyberos/shared";
 import {
   effectiveAgentCapabilityPolicy,
@@ -71,6 +72,7 @@ const SYSTEM_PROFILE_SETTING_KEY = "system_profile_settings";
 const SYSTEM_PROXY_SETTING_KEY = "system_proxy_settings";
 const MONITORING_SETTING_KEY = "monitoring_settings";
 const BACKUP_SETTING_KEY = "backup_settings";
+const STATUS_SCREEN_SETTING_KEY = "status_screen_settings";
 
 const EPOCH = new Date(0).toISOString();
 
@@ -444,6 +446,94 @@ export function saveSystemProfileSettings(
   const record = normalizeSystemProfileSettings(settings, updatedAt);
   saveSetting(db, SYSTEM_PROFILE_SETTING_KEY, record, updatedAt);
   return record;
+}
+
+const DEFAULT_STATUS_SCREEN_PAGES: StatusScreenSettingsRecord["pages"] = [
+  {
+    id: "overview",
+    title: "Overview",
+    durationSeconds: 8,
+    widgets: [
+      { id: "hostname", type: "hostname", enabled: true },
+      { id: "cpu", type: "cpu", enabled: true },
+      { id: "memory", type: "memory", enabled: true },
+      { id: "network-traffic", type: "network-traffic", enabled: true },
+      { id: "storage-pools", type: "storage-pools", enabled: true }
+    ]
+  },
+  {
+    id: "network",
+    title: "Network",
+    durationSeconds: 8,
+    widgets: [{ id: "network-addresses", type: "network-addresses", enabled: true }, { id: "network-traffic", type: "network-traffic", enabled: true }]
+  },
+  {
+    id: "storage",
+    title: "Storage",
+    durationSeconds: 8,
+    widgets: [{ id: "disks", type: "disks", enabled: true }, { id: "storage-pools", type: "storage-pools", enabled: true }]
+  }
+];
+
+export function defaultStatusScreenSettings(): StatusScreenSettingsRecord {
+  return {
+    enabled: false,
+    bus: "/dev/i2c-0",
+    address: 0x3c,
+    rotation: 0,
+    brightness: 127,
+    refreshIntervalMs: 2_000,
+    pages: structuredClone(DEFAULT_STATUS_SCREEN_PAGES),
+    updatedAt: EPOCH
+  };
+}
+
+export function getStatusScreenSettings(db: CyberOsDatabase): StatusScreenSettingsRecord | null {
+  const row = settingRow(db, STATUS_SCREEN_SETTING_KEY);
+  if (!row) return null;
+  const parsed = currentSettingsObject(JSON.parse(row.value_json), ["enabled", "bus", "address", "rotation", "brightness", "refreshIntervalMs", "pages", "updatedAt"], "Status screen");
+  return normalizeStatusScreenSettings(parsed, currentSettingsUpdatedAt(parsed, "Status screen"));
+}
+
+export function saveStatusScreenSettings(
+  db: CyberOsDatabase,
+  settings: Omit<StatusScreenSettingsRecord, "updatedAt">
+): StatusScreenSettingsRecord {
+  const updatedAt = new Date().toISOString();
+  const record = normalizeStatusScreenSettings(settings, updatedAt);
+  saveSetting(db, STATUS_SCREEN_SETTING_KEY, record, updatedAt);
+  return record;
+}
+
+function normalizeStatusScreenSettings(input: unknown, updatedAt: string): StatusScreenSettingsRecord {
+  const value = currentSettingsObject(input, ["enabled", "bus", "address", "rotation", "brightness", "refreshIntervalMs", "pages"], "Status screen");
+  if (typeof value.enabled !== "boolean" || typeof value.bus !== "string" || !value.bus.trim()) throw new Error("Status screen settings contain invalid connection fields");
+  const address = value.address;
+  const rotation = value.rotation;
+  const brightness = value.brightness;
+  const refreshIntervalMs = value.refreshIntervalMs;
+  if (typeof address !== "number" || !Number.isInteger(address) || address < 0x03 || address > 0x77) throw new Error("Status screen address must be an I2C address between 0x03 and 0x77");
+  if (typeof rotation !== "number" || ![0, 90, 180, 270].includes(rotation)) throw new Error("Status screen rotation is invalid");
+  if (typeof brightness !== "number" || !Number.isInteger(brightness) || brightness < 0 || brightness > 255) throw new Error("Status screen brightness must be between 0 and 255");
+  if (typeof refreshIntervalMs !== "number" || !Number.isInteger(refreshIntervalMs) || refreshIntervalMs < 500 || refreshIntervalMs > 60_000) throw new Error("Status screen refresh interval must be between 500 and 60000 ms");
+  if (!Array.isArray(value.pages) || value.pages.length < 1 || value.pages.length > 8) throw new Error("Status screen requires between 1 and 8 pages");
+  const pages = value.pages.map((page, index) => {
+    if (!page || typeof page !== "object" || Array.isArray(page)) throw new Error(`Status screen page ${index + 1} is invalid`);
+    const record = page as Record<string, unknown>;
+    if (typeof record.id !== "string" || !record.id.trim() || typeof record.title !== "string" || !record.title.trim()) throw new Error(`Status screen page ${index + 1} has invalid identity`);
+    const durationSeconds = record.durationSeconds;
+    if (!Number.isInteger(durationSeconds) || (durationSeconds as number) < 2 || (durationSeconds as number) > 300) throw new Error(`Status screen page ${index + 1} has invalid duration`);
+    if (!Array.isArray(record.widgets) || record.widgets.length > 16) throw new Error(`Status screen page ${index + 1} has invalid widgets`);
+    const widgets = record.widgets.map((widget, widgetIndex) => {
+      if (!widget || typeof widget !== "object" || Array.isArray(widget)) throw new Error(`Status screen widget ${widgetIndex + 1} is invalid`);
+      const item = widget as Record<string, unknown>;
+      const types = ["hostname", "network-addresses", "network-traffic", "disks", "storage-pools", "cpu", "memory", "uptime"];
+      if (typeof item.id !== "string" || !types.includes(String(item.type)) || typeof item.enabled !== "boolean") throw new Error(`Status screen widget ${widgetIndex + 1} is invalid`);
+      return { id: item.id, type: item.type, enabled: item.enabled } as StatusScreenSettingsRecord["pages"][number]["widgets"][number];
+    });
+    return { id: record.id, title: record.title.trim().slice(0, 60), durationSeconds: durationSeconds as number, widgets };
+  });
+  return { enabled: value.enabled, bus: value.bus.trim().slice(0, 128), address: address as number, rotation: rotation as 0 | 90 | 180 | 270, brightness: brightness as number, refreshIntervalMs: refreshIntervalMs as number, pages, updatedAt };
 }
 
 export function defaultMonitoringSettings(): MonitoringSettingsRecord {

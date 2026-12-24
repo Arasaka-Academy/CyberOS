@@ -3,16 +3,13 @@ use std::process::ExitCode;
 use cyberos_vod_player::config::VodPlayerConfig;
 use cyberos_vod_player::error::{ErrorCode, VodError};
 use cyberos_vod_player::server::VodPlayerServer;
-use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .init();
+    if let Err(error) = cyberos_runtime::init_tracing("info") {
+        eprintln!("could not initialize tracing: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

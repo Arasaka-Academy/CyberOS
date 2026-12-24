@@ -1,13 +1,14 @@
-use crate::error::{Error, Result};
-use nix::{
-    fcntl::{OFlag, openat},
-    sys::stat::{Mode, mkdirat},
-};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+
+use cyberos_storage::{MountPolicy, RelativePath, SecureRoot, StorageError, StoragePoolId};
+use nix::fcntl::{OFlag, openat};
+use nix::sys::stat::{Mode, mkdirat};
+
+use crate::error::{Error, Result};
 
 pub fn validate_pool(id: &str) -> Result<()> {
     if id.is_empty()
@@ -20,13 +21,14 @@ pub fn validate_pool(id: &str) -> Result<()> {
     }
     Ok(())
 }
+
 pub fn validate_relative(value: &str) -> Result<()> {
     if value.is_empty()
         || value.len() > 2048
         || value.contains(['\\', '\0', '\n', '\r'])
         || Path::new(value)
             .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
+            .any(|component| !matches!(component, Component::Normal(_)))
     {
         return Err(Error::invalid(
             "A relative path within the storage pool is required",
@@ -34,43 +36,40 @@ pub fn validate_relative(value: &str) -> Result<()> {
     }
     Ok(())
 }
+
 pub struct Storage {
-    pool: File,
+    pool: SecureRoot,
     directory: File,
-    pool_path: PathBuf,
+    relative: PathBuf,
     path: PathBuf,
-    pool_identity: (u64, u64),
     directory_identity: (u64, u64),
-    mount_id: Option<String>,
 }
+
 fn identity(file: &File) -> Result<(u64, u64)> {
-    let m = file.metadata()?;
-    Ok((m.dev(), m.ino()))
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
 }
-fn mount_id(path: &Path) -> Result<Option<String>> {
-    #[cfg(target_os = "linux")]
-    {
-        let encoded = path
-            .to_string_lossy()
-            .replace('\\', "\\134")
-            .replace(' ', "\\040")
-            .replace('\t', "\\011")
-            .replace('\n', "\\012");
-        for line in std::fs::read_to_string("/proc/self/mountinfo")?.lines() {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            if fields.get(4) == Some(&encoded.as_str()) {
-                return Ok(fields.first().map(|s| (*s).to_owned()));
-            }
+
+fn map_storage_error(error: StorageError) -> Error {
+    match error {
+        StorageError::InvalidPoolId(_) | StorageError::InvalidRelativePath(_) => {
+            Error::invalid("Invalid NVR storage path")
         }
+        StorageError::NotDirectory => Error::unavailable("Storage pool is not a directory"),
+        StorageError::MountRequired | StorageError::UnsupportedMount => {
+            Error::unavailable("Selected storage pool is not mounted")
+        }
+        StorageError::MountChanged => Error::unavailable("Storage mount changed"),
+        StorageError::NotRegularFile => Error::unavailable("NVR path is not a regular file"),
+        StorageError::Io(_) | StorageError::Nix(_) => Error::unavailable("NVR storage unavailable"),
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = path;
-    Ok(None)
 }
+
 impl Storage {
     pub fn open(root: &Path, pool: &str, relative: &str, require_mount: bool) -> Result<Self> {
         Self::open_mode(root, pool, relative, require_mount, true)
     }
+
     pub fn open_existing(
         root: &Path,
         pool: &str,
@@ -79,6 +78,7 @@ impl Storage {
     ) -> Result<Self> {
         Self::open_mode(root, pool, relative, require_mount, false)
     }
+
     fn open_mode(
         root: &Path,
         pool: &str,
@@ -88,82 +88,61 @@ impl Storage {
     ) -> Result<Self> {
         validate_pool(pool)?;
         validate_relative(relative)?;
-        let root = std::fs::canonicalize(root)?;
-        let pool_path = root.join(pool);
-        if std::fs::symlink_metadata(&pool_path)?
-            .file_type()
-            .is_symlink()
-            || std::fs::canonicalize(&pool_path)? != pool_path
-        {
-            return Err(Error::unavailable(
-                "Storage pool must be a real mount directory",
-            ));
-        }
-        let mount_id = mount_id(&pool_path)?;
-        if require_mount && mount_id.is_none() {
-            return Err(Error::unavailable("Selected storage pool is not mounted"));
-        }
-        let pool = OpenOptions::new()
-            .read(true)
-            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-            .open(&pool_path)?;
-        let mut directory = pool.try_clone()?;
-        for component in Path::new(relative).components() {
-            let name = component.as_os_str();
-            if create {
-                match mkdirat(&directory, name, Mode::from_bits_truncate(0o700)) {
-                    Ok(()) | Err(nix::errno::Errno::EEXIST) => {}
-                    Err(_) => {
-                        return Err(Error::unavailable("Cannot create NVR storage directory"));
-                    }
-                }
-            }
-            let fd = openat(
-                &directory,
-                name,
-                OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|_| Error::unavailable("NVR directory contains an unsafe path"))?;
-            directory = File::from(fd);
-        }
-        let pool_identity = identity(&pool)?;
+        let pool_id = StoragePoolId::try_from(pool).map_err(map_storage_error)?;
+        let secure_root = SecureRoot::open(
+            root,
+            &pool_id,
+            if require_mount {
+                MountPolicy::Required
+            } else {
+                MountPolicy::Optional
+            },
+        )
+        .map_err(map_storage_error)?;
+        let relative = RelativePath::try_from(Path::new(relative)).map_err(map_storage_error)?;
+        let directory = if create {
+            open_or_create_directory(&secure_root, &relative)?
+        } else {
+            secure_root
+                .open_directory(&relative)
+                .map_err(map_storage_error)?
+        };
+        let path = secure_root.path().join(relative.as_path());
         let directory_identity = identity(&directory)?;
         let storage = Self {
-            pool,
+            pool: secure_root,
             directory,
-            path: pool_path.join(relative),
-            pool_path,
-            pool_identity,
+            relative: relative.as_path().to_owned(),
+            path,
             directory_identity,
-            mount_id,
         };
         storage.verify()?;
         Ok(storage)
     }
+
     pub fn verify(&self) -> Result<()> {
-        let p = std::fs::symlink_metadata(&self.pool_path)?;
-        let d = std::fs::symlink_metadata(&self.path)?;
-        if p.file_type().is_symlink()
-            || d.file_type().is_symlink()
-            || (p.dev(), p.ino()) != self.pool_identity
-            || (d.dev(), d.ino()) != self.directory_identity
-            || identity(&self.pool)? != self.pool_identity
-            || mount_id(&self.pool_path)? != self.mount_id
-        {
+        self.pool.verify_mount().map_err(map_storage_error)?;
+        self.pool.verify_unchanged().map_err(map_storage_error)?;
+        let relative =
+            RelativePath::try_from(self.relative.as_path()).map_err(map_storage_error)?;
+        let directory = self
+            .pool
+            .open_directory(&relative)
+            .map_err(map_storage_error)?;
+        if identity(&directory)? != self.directory_identity {
             return Err(Error::unavailable("Storage mount or NVR directory changed"));
-        }
-        if std::fs::canonicalize(&self.path)? != self.path {
-            return Err(Error::unavailable("NVR path changed"));
         }
         Ok(())
     }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
+
     pub fn identity(&self) -> (u64, u64) {
         self.directory_identity
     }
+
     pub fn working_directory(&self) -> PathBuf {
         #[cfg(target_os = "linux")]
         {
@@ -174,6 +153,7 @@ impl Storage {
             self.path.clone()
         }
     }
+
     fn file_if_present(&self, name: &str, flags: OFlag) -> Result<Option<File>> {
         self.verify()?;
         validate_relative(name)?;
@@ -188,7 +168,6 @@ impl Storage {
         ) {
             Ok(fd) => fd,
             Err(nix::errno::Errno::ENOENT) => {
-                // Only a missing leaf is recoverable; a removed mount/directory is not.
                 self.verify()?;
                 return Ok(None);
             }
@@ -200,16 +179,20 @@ impl Storage {
         }
         Ok(Some(file))
     }
+
     fn file(&self, name: &str, flags: OFlag) -> Result<File> {
         self.file_if_present(name, flags)?
             .ok_or_else(|| Error::unavailable("NVR segment unavailable"))
     }
+
     pub fn create(&self, name: &str) -> Result<File> {
         self.file(name, OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL)
     }
+
     pub fn open_file(&self, name: &str) -> Result<File> {
         self.file(name, OFlag::O_RDONLY)
     }
+
     pub fn remove(&self, name: &str) -> Result<()> {
         let _file = self.open_file(name)?;
         nix::unistd::unlinkat(
@@ -220,6 +203,7 @@ impl Storage {
         .map_err(|_| Error::unavailable("Cannot remove NVR segment"))?;
         Ok(())
     }
+
     pub fn remove_if_present(&self, name: &str) -> Result<bool> {
         let Some(_file) = self.file_if_present(name, OFlag::O_RDONLY)? else {
             return Ok(false);
@@ -237,6 +221,7 @@ impl Storage {
             Err(_) => Err(Error::unavailable("Cannot remove NVR segment")),
         }
     }
+
     pub fn segment_if_present(&self, segment: &crate::db::Segment) -> Result<Option<File>> {
         let Some(file) = self.file_if_present(&segment.filename, OFlag::O_RDONLY)? else {
             return Ok(None);
@@ -248,6 +233,7 @@ impl Storage {
         }
         Ok(Some(file))
     }
+
     pub fn segment(&self, segment: &crate::db::Segment) -> Result<File> {
         let file = self.open_file(&segment.filename)?;
         if Some(identity(&file)?) != segment.file_identity
@@ -257,14 +243,29 @@ impl Storage {
         }
         Ok(file)
     }
+
     pub fn available_bytes(&self) -> Result<u64> {
         self.verify()?;
-        let v = nix::sys::statvfs::fstatvfs(&self.directory)
-            .map_err(|_| Error::unavailable("Storage capacity unavailable"))?;
-        #[cfg(target_os = "linux")]
-        let blocks = v.blocks_available();
-        #[cfg(not(target_os = "linux"))]
-        let blocks = u64::from(v.blocks_available());
-        Ok(blocks.saturating_mul(v.fragment_size()))
+        self.pool.available_bytes().map_err(map_storage_error)
     }
+}
+
+fn open_or_create_directory(pool: &SecureRoot, relative: &RelativePath) -> Result<File> {
+    let mut directory = pool.try_clone_root().map_err(map_storage_error)?;
+    for component in relative.as_path().components() {
+        let name = component.as_os_str();
+        match mkdirat(&directory, name, Mode::from_bits_truncate(0o700)) {
+            Ok(()) | Err(nix::errno::Errno::EEXIST) => {}
+            Err(_) => return Err(Error::unavailable("Cannot create NVR storage directory")),
+        }
+        let fd = openat(
+            &directory,
+            name,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| Error::unavailable("NVR directory contains an unsafe path"))?;
+        directory = File::from(fd);
+    }
+    Ok(directory)
 }

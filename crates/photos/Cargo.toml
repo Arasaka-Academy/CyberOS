@@ -10,6 +10,7 @@ futures-util.workspace = true
 nix.workspace = true
 rand.workspace = true
 rusqlite.workspace = true
+cyberos-sqlite.workspace = true
 sd-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,6 +22,9 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+
+cyberos-runtime.workspace = true
+cyberos-storage.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -121,6 +121,17 @@ describe("native packaging artifacts", () => {
       expect(unit).not.toContain("RuntimeDirectory=cyberos");
     }
 
+    const statusScreenUnit = await readPackagingFile("systemd", "cyberos-status-screen.service");
+    expect(statusScreenUnit).toContain("User=cyberos");
+    expect(statusScreenUnit).toContain("SupplementaryGroups=i2c");
+    expect(statusScreenUnit).toContain("ExecStart=/usr/lib/cyberos/bin/cyberos-status-screen");
+    expect(statusScreenUnit).toContain("DevicePolicy=closed");
+    expect(statusScreenUnit).toContain("DeviceAllow=char-i2c rw");
+    expect(statusScreenUnit).toContain("IPAddressDeny=any");
+    expect(statusScreenUnit).toContain("IPAddressAllow=localhost");
+    expect(statusScreenUnit).toContain("ProtectSystem=strict");
+    expect(statusScreenUnit).toContain("CapabilityBoundingSet=");
+
     await expect(readPackagingFile("systemd", "cyberos-api.service")).resolves.toContain(
       "After=network-online.target local-fs.target"
     );
@@ -339,6 +350,8 @@ describe("native packaging artifacts", () => {
 
     expect(install).toContain("usr/lib/cyberos/apps/api/dist/");
     expect(install).toContain("target/release/cyberos-monitor usr/lib/cyberos/bin/");
+    expect(install).toContain("target/release/cyberos-status-screen usr/lib/cyberos/bin/");
+    expect(install).not.toContain("packaging/scripts/cyberos-status-screen");
     expect(install).toContain("target/release/cyberos-alerter usr/lib/cyberos/bin/");
     expect(install).not.toContain("crates/monitor/dist/");
     expect(install).toContain("target/release/cyberos-hostd usr/lib/cyberos/bin/");
@@ -598,6 +611,8 @@ describe("native packaging artifacts", () => {
     expect(deployWorkflow).toContain("[ -x /usr/local/bin/node ]");
     expect(deployWorkflow).toContain("cybermachine runtime requires Node.js 22");
     expect(deployWorkflow).toContain("cyberos-indexer.service");
+    expect(deployWorkflow).toContain("cyberos-status-screen.service");
+    expect(deployWorkflow).toContain("/api/system/status-screen/snapshot");
     expect(deployWorkflow.match(/cyberos-monitor\.service/gu)?.length ?? 0).toBeGreaterThanOrEqual(3);
     expect(deployWorkflow.match(/cyberos-alerter\.service/gu)?.length ?? 0).toBeGreaterThanOrEqual(3);
     expect(deployWorkflow).toContain("/api/monitoring/overview");
@@ -975,7 +990,7 @@ describe("native packaging artifacts", () => {
     expect(deploy).toContain("runtime_before=$(runtime_fingerprint)");
     expect(deploy).toContain("sleep 30");
     expect(deploy).toContain(
-      "CORE_RUNTIME_SERVICES='cyberos-hostd.service cyberos-terminald.service cyberos-api.service cyberos-worker@1.service cyberos-photos.service cyberos-photos-embeddings.service cyberos-downloader.service cyberos-nvr.service cyberos-bluetoothd.service cyberos-audiod.service cyberos-media-streamer.service cyberos-indexer.service'"
+      "CORE_RUNTIME_SERVICES='cyberos-hostd.service cyberos-terminald.service cyberos-api.service cyberos-status-screen.service cyberos-worker@1.service cyberos-photos.service cyberos-photos-embeddings.service cyberos-downloader.service cyberos-nvr.service cyberos-bluetoothd.service cyberos-audiod.service cyberos-media-streamer.service cyberos-indexer.service'"
     );
     expect(deploy).toContain('systemctl is-enabled --quiet "$unit"');
     expect(deploy).toContain('die "one or more services restarted during stabilization"');

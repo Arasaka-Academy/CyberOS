@@ -14,7 +14,7 @@ import { VoiceButton, VoiceDrawer } from "./components/voice/VoiceDrawer.js";
 import { useVoiceHistory, voiceState } from "./components/voice/useVoiceHistory.js";
 import { PlaybackProvider, usePlayback } from "./components/playback/PlaybackProvider.js";
 import { BrowserPlayer } from "./components/playback/BrowserPlayer.js";
-import { FormEvent, KeyboardEvent, PointerEvent, Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { FormEvent, KeyboardEvent, PointerEvent, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CircleAlert, CircleCheck, X } from "lucide-react";
 import { MobileAppScope, MobileNavigationProvider, useMobileNavigation } from "./mobile/MobileNavigation.js";
@@ -22,53 +22,19 @@ import { MobileDock, MobileHome, useMobileConnection } from "./mobile/MobileHome
 import { isWorkspacePanelId } from "./mobile/apps.js";
 import { readStoredWorkspacePanel, writeStoredWorkspacePanel, type WorkspacePanelId } from "./lib/workspace-panel-settings.js";
 import {
-  applyFileMutation,
-  cancelJob,
   decideCapabilityApproval,
-  cancelFileBatch as cancelFileBatchRequest,
-  createFileBatch,
-  createSession,
-  deleteSession,
-  extractFile,
   getApprovals,
-  getBuildInfo,
   getDockerOperations,
   getVmOperations,
-  getDockerSettings,
-  getVmSettings,
-  getDownloadSettings,
-  getIndexerOverview,
-  getIndexerSettings,
   getFileBlobUrl,
   getFileVideoUrl,
-  getVodPlayerStatus,
-  getFileMeta,
   getFileBatches,
-  getFiles,
   getOperations,
   getSessions,
-  getSystemInfo,
   getSystemNetwork,
-  getSystemBluetooth,
   getSystemStorage,
-  getTextPreview,
-  getTranscript,
-  getModelProviderSettings,
-  getMonitoringAlertIncidents,
   getNotifications,
-  getNotificationsSummary,
-  getAgentCapabilityPolicySettings,
-  getPhotoLibrarySettings,
-  getPhotoProcessingSettings,
-  getPhotoStatus,
   requestSystemPower,
-  markAllNotificationsRead,
-  markAllBluetoothTransfersRead,
-  markBluetoothTransferRead,
-  markNotificationRead,
-  acknowledgeMonitoringAlertIncident,
-  readAllMonitoringAlertIncidents,
-  readMonitoringAlertIncident,
   rollbackOperation,
   requestReindex,
   saveDockerSettings,
@@ -76,81 +42,46 @@ import {
   savePhotoLibrarySettings,
   saveModelProviderSettings,
   saveAgentCapabilityPolicySettings,
-  searchIndex,
-  retryAgentJob,
-  sendAgentSessionCommand,
-  sendMessage,
+  saveStatusScreenSettings,
   sendVodPlayerCommand,
-  updateSessionPath,
   updateDownloadSettings,
   updateIndexerSettings,
   updatePhotoProcessingSettings,
-  uploadFile,
-  type AgentEvent,
-  type AgentToolActivity,
-  type SessionTranscriptSnapshot,
-  type BuildInfo,
-  type FileEntry,
   type FileBatch,
   type FileMeta,
   type FileOperation,
   type DockerOperation,
   type VmOperation,
-  type DockerSettings,
-  type VmSettings,
   type DownloadSettings,
-  type IndexerOverview,
   type IndexerSettings,
-  type IndexSearchRequest,
-  type IndexSearchResult,
   type SaveEditableTextResult,
-  type FileListing,
-  type ModelProviderSettings,
-  type MonitoringAlertIncident,
   type StoragePool,
-  type OperationNotification,
   type CapabilityApproval,
   type PhotoLibrarySettings,
-  type PhotoLibraryStatus,
   type PhotoProcessingSettings,
-  type Session,
-  type SessionSummary,
-  type SystemInfo,
-  type NetworkSummary,
   type WifiStatus,
-  type BluetoothStatus,
-  type BluetoothTransfer,
   type SystemPowerAction,
   type StorageSummary,
-  type TextPreview,
   type VodPlayerCommand,
-  type VodPlayerStatus
+  type VodPlayerStatus,
+  type BluetoothStatus,
+  type Session,
 } from "./api.js";
-import type { AgentDeliveryMode } from "./components/chat/ChatPane.js";
-import { composeAgentMessage, hasActiveAgentTurn } from "./lib/agent-composer.js";
-import { loadNotificationSession, notificationSessionId, writeNotificationSessionLocation } from "./lib/notification-navigation.js";
 import { useBrowserNotifications } from "./lib/use-browser-notifications.js";
+import { useNotificationCenter } from "./lib/use-notification-center.js";
 const ChatPane = lazy(() => import("./components/chat/ChatPane.js").then((module) => ({ default: module.ChatPane })));
 import { NotificationCenter } from "./components/notifications/NotificationCenter.js";
 import { FileEditorModal } from "./components/editor/FileEditorModal.js";
 import { SettingsModal } from "./components/settings/SettingsModal.js";
-import { SettingsResourceStore, settingsSectionResources, shareInFlight, type SettingsResourceKey } from "./components/settings/settings-resources.js";
+import { settingsSectionResources } from "./components/settings/settings-resources.js";
 import {
   WorkspacePane,
-  defaultWorkspaceSearchOptions,
-  hasWorkspaceSearchFilters,
-  type WorkspaceSearchOptions
 } from "./components/workspace/WorkspacePane.js";
 import {
-  defaultToolPolicyForm,
   dockerSettingsToForm,
   vmSettingsToForm,
   modelSettingsToForm,
-  type DockerSettingsFormState,
-  type VmSettingsFormState,
-  type ModelProviderFormState,
-  type SettingsSectionId,
-  type ToolPolicyFormState
+  type SettingsSectionId
 } from "./config/settings.js";
 import type { AppStatus } from "./config/status.js";
 import {
@@ -160,44 +91,30 @@ import {
   writeStoredLanguagePreference,
   type LanguagePreference
 } from "./i18n/locale.js";
-import { eventToTranscriptMessage, getEventJobId, reduceAgentToolActivities } from "./lib/events.js";
-import {
-  EMPTY_ACTIVE_AGENT_JOB,
-  markActiveAgentJobRunning,
-  markActiveAgentJobWaitingApproval,
-  settleActiveAgentJob,
-  targetsActiveAgentJob,
-  type ActiveAgentJobState
-} from "./lib/agent-job-state.js";
-import { initialTranscriptState, transcriptReducer } from "./lib/transcript.js";
 import { ChatPaneSkeleton } from "./components/chat/ChatPaneSkeleton.js";
-import { workspaceAbsolutePath, workspaceParentPath } from "./lib/chat-paths.js";
+import { workspaceAbsolutePath } from "./lib/chat-paths.js";
 import { i18n } from "./i18n/index.js";
 import { toErrorMessage } from "./lib/format.js";
+import { useSettingsRuntime } from "./lib/use-settings-runtime.js";
 import { MIN_CHAT_WIDTH, clampSplitWidth, readStoredSplitWidth, writeStoredSplitWidth } from "./lib/layout.js";
-import {
-  createUploadBatch,
-  joinNasPath,
-  pruneUploadBatchHistory,
-  updateUploadBatch,
-  updateUploadBatchItem,
-  type UploadBatchState,
-  type UploadSource
-} from "./lib/uploads.js";
+import { useWorkspaceUploads } from "./lib/use-workspace-uploads.js";
+import { useWorkspaceFilePreview } from "./lib/use-workspace-file-preview.js";
+import { useAgentSessionRuntime } from "./lib/use-agent-session-runtime.js";
+import { useWorkspaceFileOperations } from "./lib/use-workspace-file-operations.js";
+import { useVodPlayerPolling } from "./lib/use-vod-player-polling.js";
 import {
   clampPreviewFileSizeLimitBytes,
-  isPreviewOverFileSizeLimit,
   readStoredPreviewFileSizeLimitBytes,
   writeStoredPreviewFileSizeLimitBytes
 } from "./lib/preview-settings.js";
-import { isAgentSession, loadFileListingForView } from "./lib/session.js";
 import { readStoredStoragePoolId, writeStoredStoragePoolId } from "./lib/storage-pool-settings.js";
 import { scheduleToastDismissal } from "./lib/toast.js";
 import { createTrailingSingleFlight } from "./lib/trailing-single-flight.js";
 import { acceptVodPlayerStatus } from "./lib/vod-player-status.js";
+import { useWorkspaceFileBrowser } from "./lib/use-workspace-file-browser.js";
+export { isPathWithinStoragePool } from "./lib/workspace-paths.js";
 
 const WORK_QUEUE_NOTIFICATION_DEBOUNCE_MS = 1_000;
-const MAX_UPLOAD_BATCHES = 8;
 const VOD_PLAYER_ERROR_CODES = new Set([
   "VOD_PLAYER_DISABLED",
   "VOD_PLAYER_UNAVAILABLE",
@@ -248,15 +165,8 @@ function AppContent() {
   const playback = usePlayback();
   const [videoTakeover, setVideoTakeover] = useState<string | null>(null);
   const { t } = useTranslation();
-  const [selectedStoragePoolId, setSelectedStoragePoolId] = useState("");
   const [storageSummary, setStorageSummary] = useState<StorageSummary | null>(null);
   const [storageSummaryLoading, setStorageSummaryLoading] = useState(true);
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [initialSessionLoading, setInitialSessionLoading] = useState(true);
-  const [activeSessionId, setActiveSessionId] = useState("");
-  const [session, setSession] = useState<Session | null>(null);
-  const [transcriptState, dispatchTranscript] = useReducer(transcriptReducer, initialTranscriptState);
-  const transcript = transcriptState.messages;
   const [capabilityApprovals, setCapabilityApprovals] = useState<CapabilityApproval[]>([]);
   const [operations, setOperations] = useState<FileOperation[]>([]);
   const [fileBatches, setFileBatches] = useState<FileBatch[]>([]);
@@ -264,56 +174,36 @@ function AppContent() {
   const [dockerOperations, setDockerOperations] = useState<DockerOperation[]>([]);
   const [vmOperations, setVmOperations] = useState<VmOperation[]>([]);
   const [operationsReady, setOperationsReady] = useState(false);
-  const [uploadBatches, setUploadBatches] = useState<UploadBatchState[]>([]);
-  const [currentPath, setCurrentPath] = useState(".");
-  const [fileListingLoading, setFileListingLoading] = useState(false);
-  const [entries, setEntries] = useState<FileEntry[]>([]);
-  const [gitStatus, setGitStatus] = useState<FileListing["git"]>(null);
-  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
-  const [previewMeta, setPreviewMeta] = useState<FileMeta | null>(null);
-  const [textPreview, setTextPreview] = useState<TextPreview | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const [vodPlayerStatus, setVodPlayerStatus] = useState<VodPlayerStatus | null>(null);
   const [vodPlayerBusy, setVodPlayerBusy] = useState(false);
   const [editorMeta, setEditorMeta] = useState<FileMeta | null>(null);
-  const [message, setMessage] = useState("");
-  const [composerPath, setComposerPath] = useState<string | null>(null);
-  const [messageSubmitting, setMessageSubmitting] = useState(false);
-  const [activeAgentJob, setActiveAgentJob] = useState<ActiveAgentJobState>(EMPTY_ACTIVE_AGENT_JOB);
-  const [agentToolActivities, setAgentToolActivities] = useState<AgentToolActivity[]>([]);
-  const toolActivityJobIdRef = useRef<string | null>(null);
-  const activeAgentJobRef = useRef<ActiveAgentJobState>(EMPTY_ACTIVE_AGENT_JOB);
-  const commitActiveAgentJob = useCallback((next: ActiveAgentJobState) => {
-    if (next.id && next.id !== toolActivityJobIdRef.current) {
-      toolActivityJobIdRef.current = next.id;
-      setAgentToolActivities([]);
-    }
-    activeAgentJobRef.current = next;
-    setActiveAgentJob(next);
-  }, []);
-  const transitionActiveAgentJob = useCallback((transition: (current: ActiveAgentJobState) => ActiveAgentJobState) => {
-    commitActiveAgentJob(transition(activeAgentJobRef.current));
-  }, [commitActiveAgentJob]);
-  const activeJobId = activeAgentJob.id;
-  const activeJobStatus = activeAgentJob.status;
-  const [retryJobId, setRetryJobId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchOptions, setSearchOptions] = useState<WorkspaceSearchOptions>(() => defaultWorkspaceSearchOptions());
-  const [searchResults, setSearchResults] = useState<IndexSearchResult[] | null>(null);
-  const [searchNextCursor, setSearchNextCursor] = useState<string | null>(null);
+  const sessionRef = useRef<Session | null>(null);
+  const refreshCurrentFileListingRef = useRef<() => Promise<boolean>>(async () => false);
+  const workspaceContextRef = useRef({ storagePoolId: "", currentPath: "." });
   const [status, setStatus] = useState<AppStatus>("starting");
+  const statusRef = useRef<AppStatus>(status);
+  statusRef.current = status;
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
   const [warningNotice, setWarningNotice] = useState<string | null>(null);
-  const [notifications, setNotifications] = useState<OperationNotification[]>([]);
-  const [bluetoothTransfers, setBluetoothTransfers] = useState<BluetoothTransfer[]>([]);
-  const [alertIncidents, setAlertIncidents] = useState<MonitoringAlertIncident[]>([]);
-  const [operationUnreadCount, setOperationUnreadCount] = useState(0);
-  const [bluetoothUnreadCount, setBluetoothUnreadCount] = useState(0);
-  const [alertUnreadCount, setAlertUnreadCount] = useState(0);
-  const notificationUnreadCount = operationUnreadCount + bluetoothUnreadCount + alertUnreadCount;
-  const [notificationsLoading, setNotificationsLoading] = useState(true);
+  const {
+    notifications,
+    bluetoothTransfers,
+    alertIncidents,
+    operationUnreadCount,
+    bluetoothUnreadCount,
+    alertUnreadCount,
+    notificationUnreadCount,
+    notificationsLoading,
+    refreshNotifications,
+    applyNotificationList,
+    readNotification,
+    readAllNotifications,
+    readBluetoothTransfer,
+    readAllBluetoothTransfers,
+    readAlertIncident,
+    readAllAlertIncidents,
+    acknowledgeAlertIncident
+  } = useNotificationCenter({ onError: setError });
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
   const closeNotificationCenter = useCallback(() => setNotificationCenterOpen(false), []);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -329,61 +219,59 @@ function AppContent() {
   const [splitWidth, setSplitWidth] = useState(() => readStoredSplitWidth());
   const [resizing, setResizing] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsResources] = useState(() => new SettingsResourceStore(toErrorMessage));
-  const resourceStates = useSyncExternalStore(settingsResources.subscribe, settingsResources.getSnapshot);
-  const settingsRound = settingsResources.getRound();
   const settingsSaveRequest = useRef<symbol | null>(null);
   const [visibleSettingsSection, setVisibleSettingsSection] = useState<SettingsSectionId | null>(null);
-  const [readModelProviders] = useState(() => shareInFlight(getModelProviderSettings));
   const [settingsSaveError, setSettingsSaveError] = useState<{ section: SettingsSectionId; message: string } | null>(null);
   const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSectionId>("model-providers");
-  const [modelSettings, setModelSettings] = useState<ModelProviderSettings | null>(null);
-  const [initialModelSettingsLoading, setInitialModelSettingsLoading] = useState(true);
-  const [dockerSettings, setDockerSettings] = useState<DockerSettings | null>(null);
-  const [vmSettings, setVmSettings] = useState<VmSettings | null>(null);
-  const [downloadSettings, setDownloadSettings] = useState<DownloadSettings | null>(null);
-  const [indexerSettings, setIndexerSettings] = useState<IndexerSettings | null>(null);
-  const [indexerStatus, setIndexerStatus] = useState<IndexerOverview | null>(null);
-  const [photoSettings, setPhotoSettings] = useState<PhotoLibrarySettings | null>(null);
-  const [photoStatus, setPhotoStatus] = useState<PhotoLibraryStatus | null>(null);
-  const [photoProcessingSettings, setPhotoProcessingSettings] = useState<PhotoProcessingSettings | null>(null);
-  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
-  const [buildInfo, setBuildInfo] = useState<BuildInfo | null>(null);
-  const [modelSettingsForm, setModelSettingsForm] = useState<ModelProviderFormState>(() =>
-    modelSettingsToForm(null)
-  );
-  const [toolPolicyForm, setToolPolicyForm] = useState<ToolPolicyFormState>(() => defaultToolPolicyForm());
-  const [dockerSettingsForm, setDockerSettingsForm] = useState<DockerSettingsFormState>(() =>
-    dockerSettingsToForm(null)
-  );
-  const [vmSettingsForm, setVmSettingsForm] = useState<VmSettingsFormState>(() =>
-    vmSettingsToForm(null)
-  );
   const [settingsSaving, setSettingsSaving] = useState(false);
-  const [settingsNetwork, setSettingsNetwork] = useState<NetworkSummary | null>(null);
-  const [settingsBluetooth, setSettingsBluetooth] = useState<BluetoothStatus | null>(null);
+  const {
+    settingsResources,
+    beginSettings,
+    closeSettingsResources,
+    resourceStates,
+    settingsRound,
+    modelSettings,
+    setModelSettings,
+    initialModelSettingsLoading,
+    dockerSettings,
+    setDockerSettings,
+    vmSettings,
+    setVmSettings,
+    downloadSettings,
+    setDownloadSettings,
+    indexerSettings,
+    setIndexerSettings,
+    indexerStatus,
+    photoSettings,
+    setPhotoSettings,
+    photoStatus,
+    photoProcessingSettings,
+    setPhotoProcessingSettings,
+    systemInfo,
+    statusScreenSettings,
+    setStatusScreenSettings,
+    statusScreenSnapshot,
+    buildInfo,
+    modelSettingsForm,
+    setModelSettingsForm,
+    toolPolicyForm,
+    setToolPolicyForm,
+    dockerSettingsForm,
+    setDockerSettingsForm,
+    vmSettingsForm,
+    setVmSettingsForm,
+    settingsNetwork,
+    setSettingsNetwork,
+    settingsBluetooth,
+    setSettingsBluetooth
+  } = useSettingsRuntime(settingsOpen, visibleSettingsSection);
   const [languagePreference, setLanguagePreference] = useState<LanguagePreference>(() => readStoredLanguagePreference());
   const [previewFileSizeLimitBytes, setPreviewFileSizeLimitBytes] = useState(() =>
     readStoredPreviewFileSizeLimitBytes()
   );
-  const [sessionEventCursor, setSessionEventCursor] = useState<{ sessionId: string; afterId: number } | null>(null);
-  const eventSessionId = session?.id ?? null;
-  const transcriptRef = useRef<HTMLDivElement | null>(null);
-  const fileListingRequestId = useRef(0);
-  const sessionViewRequestId = useRef(0);
-  const notificationNavigationRequestId = useRef(0);
-  const activeSessionIdRef = useRef(activeSessionId);
-  const activeSearchQueryRef = useRef("");
-  const currentPathRef = useRef(currentPath);
-  const selectedStoragePoolIdRef = useRef(selectedStoragePoolId);
-  const uploadBatchSequenceRef = useRef(0);
-  const uploadAbortControllersRef = useRef(new Map<string, Set<AbortController>>());
-  const cancelledUploadBatchesRef = useRef(new Set<string>());
+  const activeSessionIdRef = useRef("");
+  const selectedStoragePoolIdRef = useRef("");
   const preferredStoragePoolIdRef = useRef(readStoredStoragePoolId());
-  const pendingDownloadedDirectoryRef = useRef<{
-    storagePoolId: string;
-    path: string;
-  } | null>(null);
 
   useEffect(
     () => scheduleToastDismissal(error, (notice) => {
@@ -408,13 +296,6 @@ function AppContent() {
   const notificationRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notificationFileListingRefreshRef = useRef(false);
   const workQueueRefreshRef = useRef<ReturnType<typeof createTrailingSingleFlight> | null>(null);
-  useBrowserNotifications({
-    sessionId: activeSessionId,
-    chatVisible: (!navigation.compact || navigation.route === "agent") && !settingsOpen && !voiceOpen && !notificationCenterOpen && !editorMeta,
-    transcriptRef,
-    onOpenSession: (id) => { void openBrowserNotificationSession(id); }
-  });
-
   const storagePoolOptions = useMemo(() => {
     return (storageSummary?.pools ?? [])
       .filter((pool) => pool.status !== "offline")
@@ -427,15 +308,172 @@ function AppContent() {
         status: pool.status
       }));
   }, [storageSummary]);
-  const selectedStoragePool = useMemo(
-    () => storagePoolOptions.find((pool) => pool.id === selectedStoragePoolId),
-    [selectedStoragePoolId, storagePoolOptions]
-  );
+  const agentSession = useAgentSessionRuntime({
+    workspaceContextRef,
+    activeSessionIdRef,
+    sessionRef,
+    selectedStoragePoolIdRef,
+    refreshCurrentFileListing: () => refreshCurrentFileListingRef.current(),
+    refreshWorkQueues,
+    onNotificationEvent: (event) => {
+      const fileBatchId = typeof event.payload.fileBatchId === "string" ? event.payload.fileBatchId : null;
+      if (
+        fileBatchId
+        && (event.type === "job.completed" || event.type === "job.failed" || event.type === "job.cancelled")
+        && event.payload.storagePoolId === selectedStoragePoolIdRef.current
+      ) {
+        notificationFileListingRefreshRef.current = true;
+      }
+      if (notificationRefreshTimerRef.current) clearTimeout(notificationRefreshTimerRef.current);
+      notificationRefreshTimerRef.current = setTimeout(() => {
+        notificationRefreshTimerRef.current = null;
+        const refreshFileListing = notificationFileListingRefreshRef.current;
+        notificationFileListingRefreshRef.current = false;
+        void Promise.all([
+          refreshWorkQueues(),
+          ...(refreshFileListing ? [refreshCurrentFileListingRef.current()] : [])
+        ]);
+      }, WORK_QUEUE_NOTIFICATION_DEBOUNCE_MS);
+    },
+    onSetCapabilityApprovals: setCapabilityApprovals,
+    onPrepareNotificationSession: () => {
+      closeSettingsResources();
+      setSettingsOpen(false);
+      setVoiceOpen(false);
+      setNotificationCenterOpen(false);
+      setEditorMeta(null);
+    },
+    onOpenAgent: () => navigation.openApp("agent"),
+    onMobileView: setMobileView,
+    statusRef,
+    onStatus: setStatus,
+    onError: setError,
+    translate: t
+  });
+  const {
+    sessions,
+    initialSessionLoading,
+    activeSessionId,
+    session,
+    transcript,
+    transcriptPhase,
+    transcriptRef,
+    agentToolActivities,
+    message,
+    setMessage,
+    composerPath,
+    setComposerPath,
+    messageSubmitting,
+    activeJobId,
+    activeJobStatus,
+    retryJobId,
+    reloadSessions,
+    onSessionUpdate,
+    selectSession,
+    openBrowserNotificationSession,
+    createAgent,
+    deleteActiveSession,
+    submitMessage,
+    cancelActiveJob,
+    retryInterruptedJob
+  } = agentSession;
+  useBrowserNotifications({
+    sessionId: activeSessionId,
+    chatVisible: (!navigation.compact || navigation.route === "agent") && !settingsOpen && !voiceOpen && !notificationCenterOpen && !editorMeta,
+    transcriptRef,
+    onOpenSession: (id) => { void openBrowserNotificationSession(id); }
+  });
+  const {
+    selectedStoragePoolId,
+    selectedStoragePool,
+    currentPath,
+    breadcrumbs,
+    fileListingLoading,
+    entries,
+    gitStatus,
+    selectedFilePath,
+    searchQuery,
+    searchOptions,
+    searchResults,
+    searchNextCursor,
+    activeSearchQueryRef,
+    setSearchQuery,
+    setSearchOptions,
+    setSelectedFilePath,
+    setEntries,
+    selectStoragePool,
+    refreshFiles,
+    refreshCurrentFileListing,
+    submitSearch,
+    applySearchFilters,
+    loadMoreSearchResults,
+    openWorkspacePath,
+    openEntry,
+    openDownloadedDirectory,
+    goUp,
+    goToBreadcrumb,
+    goToStoragePool,
+  } = useWorkspaceFileBrowser({
+    storagePoolOptions,
+    session,
+    onStatus: setStatus,
+    onError: setError,
+    onWarning: setWarningNotice,
+    onSessionUpdate,
+    reloadSessions,
+    onClearEditor: () => setEditorMeta(null),
+    onClearComposerPath: () => setComposerPath(null),
+    onMobileView: setMobileView,
+    onFilesPanelActivate: () => setFilesPanelActivationId((current) => current + 1),
+    onStoragePoolSelected: (pool) => {
+      preferredStoragePoolIdRef.current = pool.id;
+      writeStoredStoragePoolId(pool.id);
+    },
+    pathOutsideStoragePoolMessage: String(t("workspace.pathOutsideStoragePool")),
+    storagePoolRequiredMessage: t("workspace.selectStoragePoolBody")
+  });
+  workspaceContextRef.current = { storagePoolId: selectedStoragePoolId, currentPath };
+  refreshCurrentFileListingRef.current = refreshCurrentFileListing;
+  const {
+    requestFileRename,
+    requestFileTrash,
+    requestFileTransfer,
+    requestFileBatch,
+    cancelFileBatch,
+    requestFileExtract,
+    requestFolderCreateAt,
+    requestFolderCreate
+  } = useWorkspaceFileOperations({
+    selectedStoragePoolId,
+    selectedStoragePool,
+    currentPath,
+    selectedFilePath,
+    selectedStoragePoolIdRef,
+    refreshCurrentFileListing,
+    refreshWorkQueues,
+    setOperations,
+    setSelectedFilePath,
+    onStatus: setStatus,
+    onError: setError,
+    onSuccess: setSuccessNotice,
+    translate: t
+  });
+  const {
+    previewMeta,
+    textPreview,
+    previewLoading,
+    previewError,
+    setPreviewMeta,
+    setTextPreview
+  } = useWorkspaceFilePreview({
+    storagePoolId: selectedStoragePoolId,
+    selectedFilePath,
+    previewFileSizeLimitBytes
+  });
+  const { vodPlayerStatus, setVodPlayerStatus } = useVodPlayerPolling({
+    visible: Boolean(selectedFilePath && (!navigation.compact || navigation.route === "files"))
+  });
   const activeSessionSummary = sessions.find((item) => item.id === activeSessionId);
-  const visibleUploadBatches = useMemo(
-    () => uploadBatches.filter((batch) => batch.storagePoolId === selectedStoragePoolId),
-    [selectedStoragePoolId, uploadBatches]
-  );
   const blobUrl = selectedStoragePoolId && selectedFilePath
     ? getFileBlobUrl(selectedStoragePoolId, selectedFilePath)
     : "";
@@ -443,7 +481,6 @@ function AppContent() {
     ? getFileVideoUrl(selectedStoragePoolId, selectedFilePath)
     : "";
   const resolvedLocale = resolveSupportedLocale(i18n.resolvedLanguage ?? i18n.language);
-  const breadcrumbs = useMemo(() => (currentPath === "." ? [] : currentPath.split("/").filter(Boolean)), [currentPath]);
   const appStyle = useMemo(
     () =>
       ({
@@ -451,6 +488,28 @@ function AppContent() {
       }) as CSSProperties,
     [splitWidth]
   );
+  const isSearchActive = useCallback(() => Boolean(activeSearchQueryRef.current), []);
+  const addUploadOperation = useCallback((operation: FileOperation) => {
+    setOperations((current) => [operation, ...current.filter((item) => item.id !== operation.id)].slice(0, 100));
+  }, []);
+  const {
+    visibleUploadBatches,
+    onUploadSources,
+    onCancelUploadBatch
+  } = useWorkspaceUploads({
+    selectedStoragePoolId,
+    currentPath,
+    storagePoolAvailable: Boolean(selectedStoragePool),
+    isSearchActive,
+    translate: t,
+    onOperation: addUploadOperation,
+    onRefreshCurrentFileListing: async () => {
+      await refreshCurrentFileListing();
+    },
+    onRefreshWorkQueues: refreshWorkQueues,
+    onError: setError,
+    onRefreshError: () => setStatus("error")
+  });
 
   useEffect(() => {
     let active = true;
@@ -472,112 +531,6 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    void refreshNotifications();
-    const timer = window.setInterval(() => void refreshNotifications(), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    readModelProviders()
-      .then((settings) => {
-        if (!active) {
-          return;
-        }
-        setModelSettings(settings);
-      })
-      .catch(() => {
-        // Opening settings retries the request and exposes any error details.
-      })
-      .finally(() => {
-        if (active) setInitialModelSettingsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const sessionRequestId = beginSessionViewRequest();
-    let transcriptSessionId: string | null = null;
-    dispatchTranscript({ type: "prepare" });
-    async function loadRootWorkspace() {
-      setStatus("loading");
-      setError(null);
-      const nextSessions = await getSessions();
-      if (!active || !isCurrentSessionViewRequest(sessionRequestId)) {
-        return;
-      }
-      let nextSession: Session | SessionSummary | null = nextSessions.find(isAgentSession) ?? null;
-      let nextSessionList = nextSessions;
-      let linkedSnapshot: SessionTranscriptSnapshot | null = null;
-      const requestedSessionId = notificationSessionId(window.location.search);
-      if (requestedSessionId) {
-        try {
-          const linked = await loadNotificationSession(requestedSessionId);
-          if (!active || !isCurrentSessionViewRequest(sessionRequestId)) return;
-          nextSession = linked.session;
-          linkedSnapshot = linked.snapshot;
-          if (!nextSessionList.some(item => item.id === linked.session.id)) {
-            nextSessionList = [{ ...linked.session, createdAt: linked.session.createdAt ?? "", updatedAt: linked.session.updatedAt ?? "", firstMessage: null, lastMessage: null, pendingApprovalCount: 0 }, ...nextSessionList];
-          }
-          navigation.openApp("agent");
-        } catch {
-          setError(t("browserNotifications.conversationUnavailable"));
-        }
-      }
-
-      if (!nextSession) {
-        nextSession = await createSession(".");
-        nextSessionList = await getSessions();
-      }
-
-      if (!active || !isCurrentSessionViewRequest(sessionRequestId)) {
-        return;
-      }
-
-      transcriptSessionId = nextSession.id;
-      setSessions(nextSessionList);
-      activeSessionIdRef.current = nextSession.id;
-      setSession(nextSession);
-      setActiveSessionId(nextSession.id);
-      setComposerPath(null);
-      dispatchTranscript({ type: "begin", sessionId: nextSession.id });
-      const [nextTranscript, nextApprovals] = await Promise.allSettled([
-        linkedSnapshot ? Promise.resolve(linkedSnapshot) : getTranscript(nextSession.id),
-        getApprovals(nextSession.id)
-      ]);
-
-      if (!active || !isCurrentSessionViewRequest(sessionRequestId)) {
-        return;
-      }
-
-      if (nextTranscript.status === "rejected") throw nextTranscript.reason;
-      restoreTranscriptSnapshot(nextSession.id, nextTranscript.value);
-      if (requestedSessionId) writeNotificationSessionLocation(nextSession.id);
-      if (nextApprovals.status === "fulfilled") setCapabilityApprovals(nextApprovals.value.capabilityApprovals);
-      else setError(toErrorMessage(nextApprovals.reason));
-      void refreshWorkQueues();
-    }
-
-    loadRootWorkspace().catch((nextError: unknown) => {
-      if (!active || !isCurrentSessionViewRequest(sessionRequestId)) {
-        return;
-      }
-      dispatchTranscript({ type: "failed", sessionId: transcriptSessionId });
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-    }).finally(() => {
-      if (active) setInitialSessionLoading(false);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
     if (storageSummaryLoading || selectedStoragePoolId || storagePoolOptions.length === 0) {
       return;
     }
@@ -585,267 +538,6 @@ function AppContent() {
     const preferredPool = storagePoolOptions.find((pool) => pool.id === preferredStoragePoolIdRef.current);
     selectStoragePool(preferredPool?.id ?? storagePoolOptions[0]!.id);
   }, [selectedStoragePoolId, storagePoolOptions, storageSummaryLoading]);
-
-  useEffect(() => {
-    if (!selectedStoragePoolId || selectedStoragePool) {
-      return;
-    }
-
-    beginFileListingRequest();
-    setSelectedStoragePoolId("");
-    setCurrentPath(".");
-    setEntries([]);
-    setGitStatus(null);
-    setSelectedFilePath(null);
-    setPreviewMeta(null);
-    setTextPreview(null);
-    setPreviewError(null);
-    setEditorMeta(null);
-    setWarningNotice(t("workspace.storagePoolUnavailable"));
-  }, [selectedStoragePool, selectedStoragePoolId, t]);
-
-  useEffect(() => {
-    if (!selectedStoragePool) {
-      return;
-    }
-
-    let active = true;
-    const pool = selectedStoragePool;
-    const fileRequestId = beginFileListingRequest(true);
-    setStatus("loading");
-    setError(null);
-    setSearchQuery("");
-    activeSearchQueryRef.current = "";
-    setSearchResults(null);
-    setSearchNextCursor(null);
-    setSelectedFilePath(null);
-    setPreviewMeta(null);
-    setTextPreview(null);
-    setPreviewError(null);
-    setEditorMeta(null);
-
-    getFiles(pool.id, pool.path)
-      .then((listing) => {
-        if (!active || !isCurrentFileListingRequest(fileRequestId)) {
-          return;
-        }
-        setCurrentPath(pool.path);
-        commitFileListing(fileRequestId, listing);
-        setStatus("ready");
-      })
-      .catch((nextError: unknown) => {
-        if (!active || !isCurrentFileListingRequest(fileRequestId)) {
-          return;
-        }
-        finishFileListingRequest(fileRequestId);
-        setError(toErrorMessage(nextError));
-        setStatus("error");
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [selectedStoragePool]);
-
-  useEffect(() => {
-    if (!eventSessionId || sessionEventCursor?.sessionId !== eventSessionId) {
-      return;
-    }
-
-    setRetryJobId(null);
-
-    const sessionId = eventSessionId;
-    const source = new EventSource(`/api/sessions/${sessionId}/events?after=${sessionEventCursor.afterId}`);
-    let lastEventId = sessionEventCursor.afterId;
-    let connectionRevision = 0;
-    let eventRevision = 0;
-    let reconnectPending = false;
-    let statusBeforeReconnect: AppStatus | null = null;
-    let disposed = false;
-    const handleEvent = (raw: MessageEvent<string>) => {
-      if (disposed || activeSessionIdRef.current !== sessionId) return;
-      const parsed = JSON.parse(raw.data) as AgentEvent;
-      const eventRunId = parsed.runId;
-      if (parsed.id <= lastEventId) {
-        return;
-      }
-      lastEventId = parsed.id;
-      eventRevision += 1;
-
-      if (parsed.audience === "notification") {
-        const fileBatchId = typeof parsed.payload.fileBatchId === "string" ? parsed.payload.fileBatchId : null;
-        if (
-          fileBatchId
-          && (parsed.type === "job.completed" || parsed.type === "job.failed" || parsed.type === "job.cancelled")
-          && parsed.payload.storagePoolId === selectedStoragePoolIdRef.current
-        ) {
-          notificationFileListingRefreshRef.current = true;
-        }
-        if (notificationRefreshTimerRef.current) clearTimeout(notificationRefreshTimerRef.current);
-        notificationRefreshTimerRef.current = setTimeout(() => {
-          notificationRefreshTimerRef.current = null;
-          const refreshFileListing = notificationFileListingRefreshRef.current;
-          notificationFileListingRefreshRef.current = false;
-          void Promise.all([
-            refreshWorkQueues(),
-            ...(refreshFileListing ? [refreshCurrentFileListing()] : [])
-          ]);
-        }, WORK_QUEUE_NOTIFICATION_DEBOUNCE_MS);
-        return;
-      }
-
-      const transcriptMessage = eventToTranscriptMessage(parsed);
-      if (transcriptMessage) {
-        dispatchTranscript({
-          type: "event",
-          sessionId,
-          message: transcriptMessage,
-          runId: eventRunId
-        });
-      } else if (
-        parsed.type === "message_start"
-        || parsed.type === "message_update"
-        || parsed.type === "message_end"
-      ) {
-        dispatchTranscript({ type: "stream", sessionId, event: parsed });
-      }
-
-      setAgentToolActivities((current) => reduceAgentToolActivities(current, parsed));
-
-      const eventJobId = getEventJobId(parsed);
-      if (parsed.type === "job.running") {
-        setStatus("agent-running");
-        transitionActiveAgentJob((current) => markActiveAgentJobRunning(current, eventJobId));
-        setRetryJobId(null);
-      }
-      const targetsCurrentJob = targetsActiveAgentJob(activeAgentJobRef.current, eventJobId);
-      if ((parsed.type === "job.completed" || parsed.type === "job.failed" || parsed.type === "job.cancelled") && targetsCurrentJob) {
-        dispatchTranscript({ type: "settle", sessionId });
-        // 终态保留记录；没有完成结果的调用不能继续显示执行中。
-        setAgentToolActivities(current => current.map(tool => tool.status === "running" ? { ...tool, status: "failed" } : tool));
-      }
-      if (parsed.type === "job.completed" && targetsCurrentJob) {
-        setStatus("ready");
-        transitionActiveAgentJob((current) => settleActiveAgentJob(current, eventJobId));
-        void refreshWorkQueues();
-        void reloadSessions();
-      }
-      if (parsed.type === "job.failed" && targetsCurrentJob) {
-        setStatus("error");
-        transitionActiveAgentJob((current) => settleActiveAgentJob(current, eventJobId));
-        if (eventJobId && parsed.payload.retryable === true) setRetryJobId(eventJobId);
-      }
-      if (parsed.type === "job.cancelled" && targetsCurrentJob) {
-        setStatus("cancelled");
-        transitionActiveAgentJob((current) => settleActiveAgentJob(current, eventJobId));
-      }
-      if (parsed.type === "approval.pending" || parsed.type === "approval.updated") {
-        if (targetsCurrentJob && (parsed.type === "approval.pending" || parsed.payload.interaction)) {
-          transitionActiveAgentJob((current) => markActiveAgentJobWaitingApproval(current, eventJobId));
-        }
-        if (targetsCurrentJob) {
-          setStatus(parsed.payload.interaction === "automatic" ? "agent-running" : "ready");
-        }
-        void Promise.all([refreshWorkQueues(), reloadSessions()]);
-      }
-    };
-
-    const eventTypes = [
-      "agent.started",
-      "agent.message",
-      "agent.completed",
-      "agent.failed",
-      "tool_call.started",
-      "tool_call.completed",
-      "tool_call.failed",
-      "message_start",
-      "message_update",
-      "message_end",
-      "tool_execution_start",
-      "tool_execution_update",
-      "tool_execution_end",
-      "turn_start",
-      "turn_end",
-      "agent_end",
-      "compaction_start",
-      "compaction_end",
-      "model_change",
-      "thinking_level_change",
-      "resource_error",
-      "command.queued",
-      "command.running",
-      "command.completed",
-      "command.failed",
-      "approval.pending",
-      "approval.updated",
-      "job.running",
-      "job.completed",
-      "job.failed",
-      "job.cancelled"
-    ];
-    for (const eventType of eventTypes) {
-      source.addEventListener(eventType, handleEvent);
-    }
-    source.onopen = () => {
-      if (disposed || activeSessionIdRef.current !== sessionId) return;
-      if (!reconnectPending) return;
-      reconnectPending = false;
-      setStatus((current) => current === "reconnecting"
-        ? statusBeforeReconnect ?? "ready"
-        : current);
-      statusBeforeReconnect = null;
-      const expectedConnectionRevision = connectionRevision;
-      const expectedEventRevision = eventRevision;
-      const expectedSessionId = sessionId;
-      void getSessions().then((nextSessions) => {
-        if (
-          disposed
-          || connectionRevision !== expectedConnectionRevision
-          || eventRevision !== expectedEventRevision
-          || activeSessionIdRef.current !== expectedSessionId
-        ) {
-          return;
-        }
-        setSessions(nextSessions);
-        const hydratedSession = nextSessions.find((item) => item.id === expectedSessionId);
-        if (hydratedSession) {
-          setSession(hydratedSession);
-          restoreSessionJob(hydratedSession);
-        } else {
-          setStatus("ready");
-        }
-      }).catch((nextError: unknown) => {
-        if (
-          disposed
-          || connectionRevision !== expectedConnectionRevision
-          || activeSessionIdRef.current !== expectedSessionId
-        ) {
-          return;
-        }
-        setError(toErrorMessage(nextError));
-        setStatus("error");
-      });
-    };
-    source.onerror = () => {
-      if (disposed || activeSessionIdRef.current !== sessionId) return;
-      reconnectPending = true;
-      connectionRevision += 1;
-      setStatus((current) => {
-        if (current !== "reconnecting") statusBeforeReconnect = current;
-        return "reconnecting";
-      });
-    };
-
-    return () => {
-      disposed = true;
-      source.close();
-      if (notificationRefreshTimerRef.current) {
-        clearTimeout(notificationRefreshTimerRef.current);
-        notificationRefreshTimerRef.current = null;
-      }
-      notificationFileListingRefreshRef.current = false;
-    };
-  }, [eventSessionId, sessionEventCursor]);
 
   useEffect(() => {
     void refreshWorkQueues();
@@ -876,78 +568,6 @@ function AppContent() {
   }, [fileBatches]);
 
   useEffect(() => {
-    if (!selectedStoragePoolId || !selectedFilePath) {
-      setPreviewMeta(null);
-      setTextPreview(null);
-      setPreviewError(null);
-      setPreviewLoading(false);
-      return;
-    }
-
-    let active = true;
-    const storagePoolId = selectedStoragePoolId;
-    const filePath = selectedFilePath;
-    async function loadPreview() {
-      setPreviewLoading(true);
-      setPreviewError(null);
-      setTextPreview(null);
-      const meta = await getFileMeta(storagePoolId, filePath);
-      const withinPreviewLimit = !isPreviewOverFileSizeLimit(meta, previewFileSizeLimitBytes);
-      const nextTextPreview =
-        meta.previewKind === "text" && withinPreviewLimit
-          ? await getTextPreview(storagePoolId, filePath)
-          : null;
-      if (!active) {
-        return;
-      }
-      setPreviewMeta(meta);
-      setTextPreview(nextTextPreview);
-      setPreviewLoading(false);
-    }
-
-    loadPreview().catch((nextError: unknown) => {
-      if (!active) {
-        return;
-      }
-      setPreviewError(toErrorMessage(nextError));
-      setPreviewLoading(false);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [previewFileSizeLimitBytes, selectedStoragePoolId, selectedFilePath]);
-
-  useEffect(() => {
-    const vodPlayerAreaVisible = Boolean(
-      selectedFilePath &&
-        (!navigation.compact || navigation.route === "files")
-    );
-    if (!vodPlayerAreaVisible) {
-      return;
-    }
-
-    let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      try {
-        const nextStatus = await getVodPlayerStatus();
-        if (!active) return;
-        setVodPlayerStatus((current) => acceptVodPlayerStatus(current, nextStatus));
-        const activeVodPlayback = nextStatus.state === "starting" || nextStatus.state === "playing" || nextStatus.state === "paused" || nextStatus.state === "recovering";
-        timer = setTimeout(poll, activeVodPlayback ? 1000 : 5000);
-      } catch {
-        if (active) timer = setTimeout(poll, 5000);
-      }
-    };
-    void poll();
-    return () => {
-      active = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, [navigation.compact, navigation.route, selectedFilePath]);
-
-  useEffect(() => {
     if (!resizing) {
       return;
     }
@@ -972,132 +592,9 @@ function AppContent() {
     writeStoredSplitWidth(splitWidth);
   }, [splitWidth]);
 
-  useEffect(() => {
-    currentPathRef.current = currentPath;
-  }, [currentPath]);
-
-  useEffect(() => {
-    selectedStoragePoolIdRef.current = selectedStoragePoolId;
-  }, [selectedStoragePoolId]);
-
-  useEffect(() => {
-    const pending = pendingDownloadedDirectoryRef.current;
-    if (!pending || pending.storagePoolId !== selectedStoragePoolId) {
-      return;
-    }
-    pendingDownloadedDirectoryRef.current = null;
-    void openDirectory(pending.path);
-  }, [selectedStoragePoolId]);
-
-  useEffect(() => {
-    return () => {
-      uploadAbortControllersRef.current.forEach((controllers) => {
-        controllers.forEach((controller) => controller.abort());
-      });
-      uploadAbortControllersRef.current.clear();
-      cancelledUploadBatchesRef.current.clear();
-    };
-  }, []);
-
-  async function reloadSessions(): Promise<boolean> {
-    const nextSessions = await getSessions();
-    setSessions(nextSessions);
-    return true;
-  }
-
   async function refreshStorageSummary() {
     try {
       setStorageSummary(await getSystemStorage());
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-    }
-  }
-
-  async function refreshNotifications(showError = false) {
-    try {
-      const [result, incidents, summary] = await Promise.all([
-        getNotifications(),
-        getMonitoringAlertIncidents(undefined, true),
-        getNotificationsSummary()
-      ]);
-      setNotifications(result.notifications);
-      setBluetoothTransfers(result.bluetoothTransfers);
-      setAlertIncidents(incidents);
-      setOperationUnreadCount(summary.operations);
-      setBluetoothUnreadCount(summary.bluetoothTransfers);
-      setAlertUnreadCount(summary.alerts);
-    } catch (nextError) {
-      if (showError) setError(toErrorMessage(nextError));
-    } finally {
-      setNotificationsLoading(false);
-    }
-  }
-
-  async function readNotification(id: string) {
-    try {
-      const result = await markNotificationRead(id);
-      setNotifications((current) => current.map((item) => item.id === id ? result.notification : item));
-      setOperationUnreadCount(result.unreadCount);
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-    }
-  }
-
-  async function readAlertIncident(id: string) {
-    try {
-      const incident = await readMonitoringAlertIncident(id);
-      setAlertIncidents((current) => current.map((item) => item.id === id ? incident : item));
-      const summary = await getNotificationsSummary();
-      setOperationUnreadCount(summary.operations);
-      setBluetoothUnreadCount(summary.bluetoothTransfers);
-      setAlertUnreadCount(summary.alerts);
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-    }
-  }
-
-  async function acknowledgeAlertIncident(id: string) {
-    try {
-      const incident = await acknowledgeMonitoringAlertIncident(id);
-      setAlertIncidents((current) => current.map((item) => item.id === id ? incident : item));
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-    }
-  }
-
-  async function readAllAlertIncidents() {
-    try {
-      await readAllMonitoringAlertIncidents();
-      await refreshNotifications(true);
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-      void refreshNotifications();
-    }
-  }
-
-  async function readAllNotifications() {
-    try {
-      await markAllNotificationsRead();
-      await refreshNotifications(true);
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-    }
-  }
-
-  async function readBluetoothTransfer(id: string) {
-    try {
-      const result = await markBluetoothTransferRead(id);
-      setBluetoothTransfers((current) => current.map((item) => item.id === id ? result.transfer : item));
-      setBluetoothUnreadCount(result.unreadCount);
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-    }
-  }
-
-  async function readAllBluetoothTransfers() {
-    try {
-      await markAllBluetoothTransfersRead();
-      await refreshNotifications(true);
     } catch (nextError) {
       setError(toErrorMessage(nextError));
     }
@@ -1113,8 +610,8 @@ function AppContent() {
     void getSessions().then(async (nextSessions) => {
       const session = nextSessions.find((item) => item.id === sessionId);
       if (!session) return;
-      setSessions(nextSessions);
-      settingsResources.close();
+      await reloadSessions();
+      closeSettingsResources();
       setSettingsOpen(false);
       navigation.openApp("agent");
       await selectSession(session);
@@ -1125,7 +622,7 @@ function AppContent() {
     if (!navigation.compact) return;
     if (navigation.route === "settings") {
       if (!settingsOpen) void openSettings();
-    } else { settingsResources.close(); setSettingsOpen(false); setVisibleSettingsSection(null); }
+    } else { closeSettingsResources(); setSettingsOpen(false); setVisibleSettingsSection(null); }
   }, [navigation.compact, navigation.route]);
 
   useEffect(() => {
@@ -1140,7 +637,7 @@ function AppContent() {
 
   function openSettings(section: SettingsSectionId = "overview") {
     if (!settingsOpen) {
-      settingsResources.begin();
+      beginSettings();
       setVisibleSettingsSection(null);
       setSettingsSaveError(null);
       settingsSaveRequest.current = null;
@@ -1151,43 +648,8 @@ function AppContent() {
     setSettingsOpen(true);
   }
 
-  const loadSettingsResource = useCallback((resource: SettingsResourceKey) => {
-    switch (resource) {
-      case "providers":
-        void settingsResources.load(resource, readModelProviders, settings => {
-          setModelSettings(settings);
-          setModelSettingsForm(modelSettingsToForm(settings));
-        });
-        break;
-      case "policy": void settingsResources.load(resource, getAgentCapabilityPolicySettings, setToolPolicyForm); break;
-      case "docker":
-        void settingsResources.load(resource, getDockerSettings, settings => { setDockerSettings(settings); setDockerSettingsForm(dockerSettingsToForm(settings)); });
-        break;
-      case "vm":
-        void settingsResources.load(resource, getVmSettings, settings => { setVmSettings(settings); setVmSettingsForm(vmSettingsToForm(settings)); });
-        break;
-      case "downloads": void settingsResources.load(resource, getDownloadSettings, setDownloadSettings); break;
-      case "indexerSettings": void settingsResources.load(resource, getIndexerSettings, setIndexerSettings); break;
-      case "indexerStatus": void settingsResources.load(resource, getIndexerOverview, setIndexerStatus); break;
-      case "photoLibrary": void settingsResources.load(resource, getPhotoLibrarySettings, setPhotoSettings); break;
-      case "photoProcessing": void settingsResources.load(resource, getPhotoProcessingSettings, setPhotoProcessingSettings); break;
-      case "photoStatus": void settingsResources.load(resource, getPhotoStatus, snapshot => setPhotoStatus(snapshot.status)); break;
-      case "systemInfo": void settingsResources.load(resource, getSystemInfo, setSystemInfo); break;
-      case "buildInfo": void settingsResources.load(resource, getBuildInfo, setBuildInfo); break;
-      case "network": void settingsResources.load(resource, getSystemNetwork, setSettingsNetwork); break;
-      case "bluetooth": void settingsResources.load(resource, getSystemBluetooth, setSettingsBluetooth); break;
-    }
-  }, [readModelProviders, settingsResources]);
-
-  useEffect(() => {
-    if (!settingsOpen) return;
-    for (const resource of settingsSectionResources(visibleSettingsSection)) loadSettingsResource(resource);
-  }, [settingsOpen, visibleSettingsSection, resourceStates, loadSettingsResource]);
-
-  useEffect(() => () => settingsResources.close(), [settingsResources]);
-
   function closeSettings() {
-    settingsResources.close();
+    closeSettingsResources();
     setVisibleSettingsSection(null);
     setSettingsOpen(false);
     if (navigation.compact) navigation.goBack();
@@ -1218,6 +680,14 @@ function AppContent() {
     setSettingsSaveError(null);
     try {
       switch (section) {
+        case "status-screen": {
+          if (!statusScreenSettings) return;
+          const { updatedAt: _updatedAt, ...statusScreenPayload } = statusScreenSettings;
+          const settings = await saveStatusScreenSettings(statusScreenPayload);
+          if (!settingsResources.isCurrent(round)) return;
+          setStatusScreenSettings(settings);
+          break;
+        }
         case "model-providers": {
           const settings = await saveModelProviderSettings({
             providerName: modelSettingsForm.providerName,
@@ -1374,642 +844,6 @@ function AppContent() {
     }
   }
 
-  async function selectSession(nextSession: SessionSummary) {
-    if (nextSession.id === activeSessionId) {
-      return;
-    }
-
-    const sessionRequestId = beginSessionViewRequest();
-    try {
-      setStatus("loading");
-      setError(null);
-      activeSessionIdRef.current = nextSession.id;
-      setCapabilityApprovals([]);
-      commitActiveAgentJob(EMPTY_ACTIVE_AGENT_JOB);
-      setSession(nextSession);
-      setActiveSessionId(nextSession.id);
-      setComposerPath(null);
-      dispatchTranscript({ type: "begin", sessionId: nextSession.id });
-      const nextTranscript = await getTranscript(nextSession.id);
-      if (!isCurrentSessionViewRequest(sessionRequestId)) {
-        return;
-      }
-      restoreTranscriptSnapshot(nextSession.id, nextTranscript);
-      writeNotificationSessionLocation(nextSession.id);
-    } catch (nextError) {
-      if (!isCurrentSessionViewRequest(sessionRequestId)) {
-        return;
-      }
-      dispatchTranscript({ type: "failed", sessionId: nextSession.id });
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-    }
-  }
-
-  async function openBrowserNotificationSession(sessionId: string): Promise<void> {
-    const navigationRequestId = ++notificationNavigationRequestId.current;
-    const currentViewRequestId = sessionViewRequestId.current;
-    try {
-      const { session: nextSession, snapshot } = await loadNotificationSession(sessionId);
-      if (notificationNavigationRequestId.current !== navigationRequestId || !isCurrentSessionViewRequest(currentViewRequestId)) return;
-      beginSessionViewRequest();
-      settingsResources.close();
-      setSettingsOpen(false);
-      setVoiceOpen(false);
-      setNotificationCenterOpen(false);
-      setEditorMeta(null);
-      navigation.openApp("agent");
-      setError(null);
-      setCapabilityApprovals([]);
-      commitActiveAgentJob(EMPTY_ACTIVE_AGENT_JOB);
-      activeSessionIdRef.current = sessionId;
-      setSession(nextSession);
-      setActiveSessionId(sessionId);
-      setComposerPath(null);
-      setSessions(current => current.some(item => item.id === sessionId) ? current : [{ ...nextSession, createdAt: nextSession.createdAt ?? "", updatedAt: nextSession.updatedAt ?? "", firstMessage: null, lastMessage: null, pendingApprovalCount: 0 }, ...current]);
-      dispatchTranscript({ type: "begin", sessionId });
-      restoreTranscriptSnapshot(sessionId, snapshot);
-      writeNotificationSessionLocation(sessionId);
-      void refreshWorkQueues();
-    } catch {
-      if (notificationNavigationRequestId.current === navigationRequestId && isCurrentSessionViewRequest(currentViewRequestId)) {
-        setError(t("browserNotifications.conversationUnavailable"));
-      }
-    }
-  }
-
-  async function createAgent() {
-    const sessionRequestId = beginSessionViewRequest();
-    setStatus("creating-agent");
-    setError(null);
-    dispatchTranscript({ type: "prepare" });
-    let nextSession: Session | null = null;
-    try {
-      nextSession = await createSession(sessionWorkspacePath(selectedStoragePoolId, currentPath));
-      if (!isCurrentSessionViewRequest(sessionRequestId)) {
-        await reloadSessions();
-        return;
-      }
-      activeSessionIdRef.current = nextSession.id;
-      setCapabilityApprovals([]);
-      commitActiveAgentJob(EMPTY_ACTIVE_AGENT_JOB);
-      setSession(nextSession);
-      setActiveSessionId(nextSession.id);
-      setComposerPath(null);
-      dispatchTranscript({ type: "begin", sessionId: nextSession.id });
-      const [nextSessions, nextTranscript] = await Promise.all([
-        getSessions(),
-        getTranscript(nextSession.id)
-      ]);
-      if (!isCurrentSessionViewRequest(sessionRequestId)) {
-        return;
-      }
-      setSessions(nextSessions);
-      restoreTranscriptSnapshot(nextSession.id, nextTranscript);
-      setMobileView("chat");
-      writeNotificationSessionLocation(nextSession.id);
-    } catch (nextError) {
-      if (!isCurrentSessionViewRequest(sessionRequestId)) {
-        return;
-      }
-      dispatchTranscript({ type: "failed", sessionId: nextSession?.id ?? null });
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-    }
-  }
-
-  async function loadSessionIntoView(nextSession: Session | SessionSummary): Promise<void> {
-    const sessionRequestId = beginSessionViewRequest();
-    activeSessionIdRef.current = nextSession.id;
-    setCapabilityApprovals([]);
-    commitActiveAgentJob(EMPTY_ACTIVE_AGENT_JOB);
-    setSession(nextSession);
-    setActiveSessionId(nextSession.id);
-    dispatchTranscript({ type: "begin", sessionId: nextSession.id });
-    try {
-      const nextTranscript = await getTranscript(nextSession.id);
-      if (!isCurrentSessionViewRequest(sessionRequestId)) {
-        return;
-      }
-      restoreTranscriptSnapshot(nextSession.id, nextTranscript);
-      setComposerPath(null);
-      writeNotificationSessionLocation(nextSession.id);
-    } catch (error) {
-      if (isCurrentSessionViewRequest(sessionRequestId)) {
-        dispatchTranscript({ type: "failed", sessionId: nextSession.id });
-      }
-      throw error;
-    }
-  }
-
-  async function deleteActiveSession() {
-    if (!activeSessionId) {
-      return;
-    }
-
-    setStatus("loading");
-    setError(null);
-    try {
-      await deleteSession(activeSessionId);
-      const remainingSessions = await getSessions();
-      const nextAgentSession = remainingSessions.find(isAgentSession);
-      const nextSession = nextAgentSession ?? (await createSession("."));
-      const nextSessions = nextAgentSession ? remainingSessions : await getSessions();
-      setSessions(nextSessions);
-      commitActiveAgentJob(EMPTY_ACTIVE_AGENT_JOB);
-      setMessage("");
-      setComposerPath(null);
-      await loadSessionIntoView(nextSession);
-      await refreshWorkQueues();
-      setStatus("ready");
-      setMobileView("chat");
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-      void reloadSessions();
-    }
-  }
-
-  function restoreTranscriptSnapshot(sessionId: string, snapshot: SessionTranscriptSnapshot): void {
-    dispatchTranscript({ type: "snapshot", sessionId, messages: snapshot.transcript });
-    for (const event of snapshot.liveEvents) {
-      dispatchTranscript({ type: "stream", sessionId, event, origin: "snapshot" });
-    }
-    restoreSessionJob(snapshot);
-    setAgentToolActivities(snapshot.liveEvents.reduce(reduceAgentToolActivities, []));
-    setSessionEventCursor({ sessionId, afterId: snapshot.lastEventId });
-  }
-
-  function restoreSessionJob({ activeJob }: Pick<SessionSummary, "activeJob">): void {
-    commitActiveAgentJob({
-      id: activeJob?.id ?? null,
-      status: activeJob?.status ?? null
-    });
-    if (activeJob?.status === "running" || activeJob?.capabilityInteraction === "automatic") {
-      setStatus("agent-running");
-    } else if (activeJob?.status === "queued") {
-      setStatus("queued");
-    } else {
-      setStatus("ready");
-    }
-  }
-
-  async function refreshFiles() {
-    if (!selectedStoragePoolId) {
-      return;
-    }
-    const requestStoragePoolId = selectedStoragePoolId;
-    setStatus(activeSearchQueryRef.current ? "searching" : "loading");
-    try {
-      const committed = await refreshCurrentFileListing(activeSearchQueryRef.current, true);
-      if (committed && selectedStoragePoolIdRef.current === requestStoragePoolId) {
-        setStatus("ready");
-      }
-    } catch (nextError) {
-      if (selectedStoragePoolIdRef.current !== requestStoragePoolId) {
-        return;
-      }
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-    }
-  }
-
-  async function refreshCurrentFileListing(
-    query = activeSearchQueryRef.current,
-    visible = false
-  ): Promise<boolean> {
-    if (!selectedStoragePoolId) {
-      return false;
-    }
-    if (query) {
-      return executeAdvancedSearch(undefined, null, false, visible);
-    }
-    const fileRequestId = beginFileListingRequest(visible);
-    try {
-      const listing = await loadFileListingForView(selectedStoragePoolId, currentPath, query);
-      return commitFileListing(fileRequestId, listing);
-    } catch (error) {
-      finishFileListingRequest(fileRequestId);
-      throw error;
-    }
-  }
-
-  async function submitSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    await executeAdvancedSearch();
-  }
-
-  async function executeAdvancedSearch(
-    options = searchOptions,
-    cursor: string | null = null,
-    append = false,
-    visible = true
-  ): Promise<boolean> {
-    const query = searchQuery.trim();
-    const hasFilters = hasWorkspaceSearchFilters(options);
-    if (!selectedStoragePoolId) return false;
-    if (!query && !hasFilters) {
-      activeSearchQueryRef.current = "";
-      setSearchResults(null);
-      setSearchNextCursor(null);
-      await refreshFiles();
-      return true;
-    }
-
-    setStatus("searching");
-    activeSearchQueryRef.current = query || "__filters__";
-    const fileRequestId = beginFileListingRequest(visible);
-    try {
-      const request: IndexSearchRequest = {
-        storagePoolId: selectedStoragePoolId,
-        path: currentPath,
-        sort: options.sort,
-        cursor,
-        limit: 50,
-        ...(query ? { query } : {}),
-        ...(options.fileType ? { categories: [options.fileType] } : {}),
-        ...optionalProperty("modifiedFrom", searchDateBoundary(options.modifiedFrom, false)),
-        ...optionalProperty("modifiedTo", searchDateBoundary(options.modifiedTo, true)),
-        ...optionalProperty("sizeMin", optionalSearchNumber(options.sizeMin)),
-        ...optionalProperty("sizeMax", optionalSearchNumber(options.sizeMax))
-      };
-      const page = await searchIndex(request);
-      const combined = append ? [...(searchResults ?? []), ...page.files] : page.files;
-      const entries = combined.map(indexSearchResultToFileEntry);
-      if (!commitFileListing(fileRequestId, { entries, git: null })) {
-        return false;
-      }
-      setSearchResults(combined);
-      setSearchNextCursor(page.nextCursor);
-      setSelectedFilePath(null);
-      setStatus("ready");
-      return true;
-    } catch (nextError) {
-      if (!isCurrentFileListingRequest(fileRequestId)) {
-        return false;
-      }
-      finishFileListingRequest(fileRequestId);
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-      return false;
-    }
-  }
-
-  function applySearchFilters(options?: WorkspaceSearchOptions) {
-    if (options) setSearchOptions(options);
-    void executeAdvancedSearch(options ?? searchOptions);
-  }
-
-  function loadMoreSearchResults() {
-    if (searchNextCursor) void executeAdvancedSearch(searchOptions, searchNextCursor, true);
-  }
-
-  async function openDirectory(pathname: string) {
-    if (!selectedStoragePoolId || !selectedStoragePool) {
-      return;
-    }
-    const requestStoragePoolId = selectedStoragePool.id;
-    if (!isPathWithinStoragePool(pathname, selectedStoragePool.path)) {
-      setError(String(t("workspace.pathOutsideStoragePool")));
-      return;
-    }
-    setStatus("loading");
-    setError(null);
-    setSearchQuery("");
-    activeSearchQueryRef.current = "";
-    setSearchResults(null);
-    setSearchNextCursor(null);
-    setSelectedFilePath(null);
-    setPreviewMeta(null);
-    setTextPreview(null);
-    const fileRequestId = beginFileListingRequest(true);
-    try {
-      const nextListing = await getFiles(selectedStoragePool.id, pathname);
-      if (
-        !isCurrentFileListingRequest(fileRequestId) ||
-        selectedStoragePoolIdRef.current !== requestStoragePoolId
-      ) {
-        return;
-      }
-      commitFileListing(fileRequestId, nextListing);
-      setCurrentPath(pathname);
-      const updatedSession = session
-        ? await updateSessionPath(session.id, sessionWorkspacePath(requestStoragePoolId, pathname))
-        : null;
-      if (
-        !isCurrentFileListingRequest(fileRequestId) ||
-        selectedStoragePoolIdRef.current !== requestStoragePoolId
-      ) {
-        return;
-      }
-      if (updatedSession) {
-        setSession((current) => (current?.id === updatedSession.id ? updatedSession : current));
-      }
-      if (!(await reloadSessions())) {
-        return;
-      }
-      setStatus("ready");
-    } catch (nextError) {
-      if (
-        !isCurrentFileListingRequest(fileRequestId) ||
-        selectedStoragePoolIdRef.current !== requestStoragePoolId
-      ) {
-        return;
-      }
-      finishFileListingRequest(fileRequestId);
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-    }
-  }
-
-  async function submitMessage(event: FormEvent<HTMLFormElement>, deliveryMode: AgentDeliveryMode) {
-    event.preventDefault();
-    const typedContent = message.trim();
-    const attachedPath = composerPath;
-    const content = composeAgentMessage(typedContent, attachedPath);
-    if (!session || !content || messageSubmitting || transcriptState.phase === "loading") {
-      return;
-    }
-
-    const activeTurn = hasActiveAgentTurn(activeJobId, activeJobStatus);
-    if (activeJobId && !activeTurn) return;
-    const isQueuedInput = activeTurn && deliveryMode !== "prompt";
-    const now = new Date().toISOString();
-    const optimisticMessage = {
-      id: `local:${now}`,
-      role: "user" as const,
-      content,
-      createdAt: now,
-      sequence: null,
-      turnSequence: null
-    };
-
-    setMessageSubmitting(true);
-    setMessage("");
-    setComposerPath(null);
-    setError(null);
-    if (!isQueuedInput) {
-      dispatchTranscript({ type: "optimistic", sessionId: session.id, message: optimisticMessage });
-      setStatus("queued");
-    }
-    try {
-      if (isQueuedInput) {
-        await sendAgentSessionCommand(session.id, deliveryMode, { content });
-        return;
-      }
-      const result = await sendMessage(session.id, content, currentPath);
-      dispatchTranscript({
-        type: "acknowledge",
-        sessionId: session.id,
-        optimisticId: optimisticMessage.id,
-        message: result.transcriptMessage
-      });
-      transitionActiveAgentJob((current) => current.status === "running"
-        ? current
-        : { id: result.job.id, status: result.job.status });
-      void reloadSessions();
-    } catch (nextError) {
-      if (!isQueuedInput) {
-        dispatchTranscript({ type: "rollback", sessionId: session.id, optimisticId: optimisticMessage.id });
-      }
-      setMessage((current) => (current.length > 0 ? current : typedContent));
-      setComposerPath((current) => current ?? attachedPath);
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-    } finally {
-      setMessageSubmitting(false);
-    }
-  }
-
-  async function cancelActiveJob() {
-    if (!activeJobId || !session) {
-      return;
-    }
-    try {
-      setStatus("cancelling");
-      if (hasActiveAgentTurn(activeJobId, activeJobStatus)) {
-        await sendAgentSessionCommand(session.id, "abort");
-      } else {
-        await cancelJob(activeJobId);
-      }
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-    }
-  }
-
-  async function retryInterruptedJob() {
-    if (!retryJobId) return;
-    const result = await retryAgentJob(retryJobId);
-    setRetryJobId(null);
-    transitionActiveAgentJob((current) => current.status === "running"
-      ? current
-      : { id: result.job.id, status: result.job.status });
-    dispatchTranscript({
-      type: "event",
-      sessionId: result.job.sessionId,
-      message: result.transcriptMessage
-    });
-    setStatus("queued");
-  }
-
-  function nextUploadBatchId(): string {
-    uploadBatchSequenceRef.current += 1;
-    return `upload-${Date.now().toString(36)}-${uploadBatchSequenceRef.current}`;
-  }
-
-  function getNextQueuedUploadItemId(batch: UploadBatchState, currentItemId: string): string | null {
-    return batch.items.find((item) => item.id !== currentItemId && item.status === "queued")?.id ?? null;
-  }
-
-  function setUploadBatch(batchId: string, updater: (batch: UploadBatchState) => UploadBatchState) {
-    setUploadBatches((current) => updateUploadBatch(current, batchId, updater));
-  }
-
-  function settleUploadBatch(batchId: string, status: UploadBatchState["status"], error: string | null) {
-    setUploadBatch(batchId, (batch) => ({
-      ...batch,
-      status,
-      currentItemId: status === "uploading" ? batch.currentItemId : null,
-      error
-    }));
-  }
-
-  function markUploadBatchCancelled(batchId: string) {
-    setUploadBatch(batchId, (batch) => ({
-      ...batch,
-      status: "cancelled",
-      currentItemId: null,
-      error: t("workspace.uploadCancelled"),
-      items: batch.items.map((item) =>
-        item.status === "completed"
-          ? item
-          : {
-              ...item,
-              status: "cancelled",
-              error: item.error ?? t("workspace.uploadCancelled")
-            }
-      )
-    }));
-  }
-
-  function markUploadItemUploading(batchId: string, itemId: string) {
-    setUploadBatch(batchId, (batch) => ({
-      ...updateUploadBatchItem(batch, itemId, (item) => ({
-        ...item,
-        status: "uploading",
-        uploadedBytes: 0,
-        error: null
-      })),
-      status: "uploading",
-      currentItemId: itemId,
-      error: batch.error
-    }));
-  }
-
-  function markUploadItemProgress(batchId: string, itemId: string, uploadedBytes: number) {
-    setUploadBatch(batchId, (batch) =>
-      updateUploadBatchItem(batch, itemId, (item) => ({
-        ...item,
-        status: "uploading",
-        uploadedBytes,
-        error: null
-      }))
-    );
-  }
-
-  function markUploadItemCompleted(batchId: string, itemId: string) {
-    setUploadBatch(batchId, (batch) => {
-      const nextBatch = updateUploadBatchItem(batch, itemId, (item) => ({
-        ...item,
-        status: "completed",
-        uploadedBytes: item.sizeBytes,
-        error: null
-      }));
-      return {
-        ...nextBatch,
-        currentItemId: getNextQueuedUploadItemId(nextBatch, itemId)
-      };
-    });
-  }
-
-  function markUploadItemFailed(batchId: string, itemId: string, errorMessage: string) {
-    setUploadBatch(batchId, (batch) => {
-      const nextBatch = updateUploadBatchItem(batch, itemId, (item) => ({
-        ...item,
-        status: "failed",
-        error: errorMessage
-      }));
-      return {
-        ...nextBatch,
-        currentItemId: getNextQueuedUploadItemId(nextBatch, itemId),
-        error: batch.error ?? errorMessage
-      };
-    });
-  }
-
-  async function onUploadSources(sources: UploadSource[]) {
-    const storagePoolId = selectedStoragePoolIdRef.current;
-    if (!storagePoolId || !sources.length || !selectedStoragePool) {
-      return;
-    }
-
-    const batchId = nextUploadBatchId();
-    const uploadBatch = createUploadBatch({
-      id: batchId,
-      storagePoolId,
-      currentPath: currentPathRef.current,
-      sources
-    });
-    const batchControllers = new Set<AbortController>();
-    uploadAbortControllersRef.current.set(batchId, batchControllers);
-    setUploadBatches((current) => pruneUploadBatchHistory([uploadBatch, ...current], MAX_UPLOAD_BATCHES));
-
-    let encounteredError: string | null = null;
-    let cancelled = false;
-
-    try {
-      setUploadBatch(batchId, (batch) => ({
-        ...batch,
-        status: "uploading",
-        currentItemId: batch.items[0]?.id ?? null
-      }));
-
-      for (const item of uploadBatch.items) {
-        if (cancelledUploadBatchesRef.current.has(batchId)) {
-          cancelled = true;
-          break;
-        }
-
-        const controller = new AbortController();
-        batchControllers.add(controller);
-        markUploadItemUploading(batchId, item.id);
-
-        try {
-          const result = await uploadFile({
-            storagePoolId,
-            path: item.targetPath,
-            file: item.file,
-            signal: controller.signal,
-            onProgress: (progress) => {
-              if (cancelledUploadBatchesRef.current.has(batchId)) {
-                return;
-              }
-              markUploadItemProgress(batchId, item.id, progress.loadedBytes);
-            }
-          });
-
-          markUploadItemCompleted(batchId, item.id);
-          if (selectedStoragePoolIdRef.current === storagePoolId) {
-            setOperations((current) => [result.operation, ...current.filter((operation) => operation.id !== result.operation.id)].slice(0, 100));
-          }
-        } catch (error) {
-          if (cancelledUploadBatchesRef.current.has(batchId) || (error instanceof DOMException && error.name === "AbortError")) {
-            cancelled = true;
-            markUploadBatchCancelled(batchId);
-            break;
-          }
-
-          const errorMessage = toErrorMessage(error);
-          encounteredError = encounteredError ?? errorMessage;
-          markUploadItemFailed(batchId, item.id, errorMessage);
-        } finally {
-          batchControllers.delete(controller);
-        }
-      }
-
-      if (cancelled) {
-        markUploadBatchCancelled(batchId);
-      } else if (encounteredError) {
-        settleUploadBatch(batchId, "failed", encounteredError);
-      } else {
-        settleUploadBatch(batchId, "completed", null);
-        if (selectedStoragePoolIdRef.current === storagePoolId && currentPathRef.current === uploadBatch.targetPath && !activeSearchQueryRef.current) {
-          await refreshCurrentFileListing().catch((nextError: unknown) => {
-            setError(toErrorMessage(nextError));
-            setStatus("error");
-          });
-        }
-      }
-      await refreshWorkQueues();
-    } finally {
-      batchControllers.clear();
-      uploadAbortControllersRef.current.delete(batchId);
-      cancelledUploadBatchesRef.current.delete(batchId);
-      setUploadBatches((current) => pruneUploadBatchHistory(current, MAX_UPLOAD_BATCHES));
-    }
-  }
-
-  function onCancelUploadBatch(batchId: string) {
-    const batch = uploadBatches.find((item) => item.id === batchId);
-    if (!batch || (batch.status !== "queued" && batch.status !== "uploading")) {
-      return;
-    }
-    cancelledUploadBatchesRef.current.add(batchId);
-    uploadAbortControllersRef.current.get(batchId)?.forEach((controller) => controller.abort());
-    markUploadBatchCancelled(batchId);
-  }
-
   function refreshWorkQueues(): Promise<void> {
     workQueueRefreshRef.current ??= createTrailingSingleFlight(performWorkQueueRefresh);
     return workQueueRefreshRef.current.request();
@@ -2039,11 +873,7 @@ function AppContent() {
       setFileBatches(nextFileBatches);
       setDockerOperations(nextDockerOperations);
       setVmOperations(nextVmOperations);
-      setNotifications(nextNotifications.notifications);
-      setBluetoothTransfers(nextNotifications.bluetoothTransfers);
-      setOperationUnreadCount(nextNotifications.unreadCount);
-      setBluetoothUnreadCount(nextNotifications.bluetoothUnreadCount);
-      setNotificationsLoading(false);
+      applyNotificationList(nextNotifications);
       setOperationsReady(true);
     } catch (nextError) {
       if (queueSessionId !== (activeSessionIdRef.current || null) || queueStoragePoolId !== selectedStoragePoolIdRef.current) {
@@ -2148,314 +978,6 @@ function AppContent() {
     });
   }
 
-  async function requestFileRename(entry: FileEntry, targetName: string) {
-    if (!selectedStoragePoolId) {
-      throw new Error(t("workspace.actions.noSession"));
-    }
-
-    const requestStoragePoolId = selectedStoragePoolId;
-    setStatus("applying");
-    setError(null);
-    try {
-      const result = await applyFileMutation({
-        storagePoolId: requestStoragePoolId,
-        operation: "rename",
-        sourcePath: entry.path,
-        targetName
-      });
-      if (
-        selectedStoragePoolIdRef.current !== requestStoragePoolId
-      ) {
-        return;
-      }
-      if (selectedFilePath && result.operation.sourcePath && result.operation.targetPath) {
-        const nextSelectedPath = renamedPath(
-          selectedFilePath,
-          result.operation.sourcePath,
-          result.operation.targetPath
-        );
-        if (nextSelectedPath) {
-          setSelectedFilePath(nextSelectedPath);
-        }
-      }
-      setOperations((current) => [
-        result.operation,
-        ...current.filter((operation) => operation.id !== result.operation.id)
-      ].slice(0, 100));
-      setSuccessNotice(t("notifications.operationSucceeded"));
-      setStatus("ready");
-      void Promise.all([refreshWorkQueues(), refreshCurrentFileListing()]).catch((nextError: unknown) => {
-        setError(toErrorMessage(nextError));
-      });
-    } catch (nextError) {
-      setStatus("error");
-      setError(toErrorMessage(nextError));
-      throw nextError;
-    }
-  }
-
-  async function requestFileTrash(entry: FileEntry) {
-    await requestFileBatch([entry], "trash");
-  }
-
-  async function requestFileTransfer(entry: FileEntry, operation: "move" | "copy", targetPath: string) {
-    if (!selectedStoragePoolId || !selectedStoragePool) {
-      throw new Error(t("workspace.actions.noSession"));
-    }
-
-    if (operation === "move") {
-      await requestFileBatch(
-        [entry],
-        "move",
-        workspaceParentPath(joinNasPath(selectedStoragePool.path, targetPath))
-      );
-      return;
-    }
-
-    const requestStoragePoolId = selectedStoragePool.id;
-    setStatus("applying");
-    setError(null);
-    try {
-      const result = await applyFileMutation({
-        storagePoolId: requestStoragePoolId,
-        operation: "copy",
-        sourcePath: entry.path,
-        targetPath: joinNasPath(selectedStoragePool.path, targetPath)
-      });
-      if (
-        selectedStoragePoolIdRef.current !== requestStoragePoolId
-      ) {
-        return;
-      }
-      setOperations((current) => [
-        result.operation,
-        ...current.filter((operation) => operation.id !== result.operation.id)
-      ].slice(0, 100));
-      setSuccessNotice(t("notifications.operationSucceeded"));
-      setStatus("ready");
-      void Promise.all([refreshWorkQueues(), refreshCurrentFileListing()]).catch((nextError: unknown) => {
-        setError(toErrorMessage(nextError));
-      });
-    } catch (nextError) {
-      setStatus("error");
-      setError(toErrorMessage(nextError));
-      throw nextError;
-    }
-  }
-
-  async function requestFileBatch(
-    batchEntries: FileEntry[],
-    operation: "move" | "trash",
-    targetDirectory?: string
-  ) {
-    if (!selectedStoragePoolId) {
-      throw new Error(t("workspace.actions.noSession"));
-    }
-    setStatus("queued");
-    setError(null);
-    try {
-      await createFileBatch({
-        storagePoolId: selectedStoragePoolId,
-        operation,
-        sourcePaths: batchEntries.map((entry) => entry.path),
-        ...(targetDirectory ? { targetDirectory } : {})
-      });
-      await refreshWorkQueues();
-      setSuccessNotice(t("workspace.batch.queued"));
-      setStatus("ready");
-    } catch (nextError) {
-      setStatus("error");
-      setError(toErrorMessage(nextError));
-      throw nextError;
-    }
-  }
-
-  async function cancelFileBatch(batchId: string) {
-    try {
-      await cancelFileBatchRequest(batchId);
-      await refreshWorkQueues();
-    } catch (nextError) {
-      setError(toErrorMessage(nextError));
-    }
-  }
-
-  async function requestFileExtract(meta: FileMeta) {
-    if (!selectedStoragePoolId) {
-      throw new Error(t("workspace.actions.noSession"));
-    }
-    const requestStoragePoolId = selectedStoragePoolId;
-
-    setStatus("applying");
-    setError(null);
-    try {
-      const result = await extractFile({
-        storagePoolId: selectedStoragePoolId,
-        path: meta.path
-      });
-      if (
-        selectedStoragePoolIdRef.current !== requestStoragePoolId
-      ) {
-        return;
-      }
-      setOperations((current) => [
-        result.operation,
-        ...current.filter((operation) => operation.id !== result.operation.id)
-      ].slice(0, 100));
-      await refreshCurrentFileListing();
-      setStatus("ready");
-    } catch (nextError) {
-      if (
-        selectedStoragePoolIdRef.current !== requestStoragePoolId
-      ) {
-        return;
-      }
-      setStatus("error");
-      setError(toErrorMessage(nextError));
-      throw nextError;
-    }
-  }
-
-  async function requestFolderCreateAt(input: {
-    storagePoolId: string;
-    parentPath: string;
-    name: string;
-  }) {
-    setStatus("applying");
-    setError(null);
-    try {
-      const result = await applyFileMutation({
-        storagePoolId: input.storagePoolId,
-        operation: "mkdir",
-        targetPath: joinNasPath(input.parentPath, input.name)
-      });
-      const refreshes: Promise<unknown>[] = [refreshWorkQueues()];
-      if (
-        selectedStoragePoolIdRef.current === input.storagePoolId
-      ) {
-        setOperations((current) => [
-          result.operation,
-          ...current.filter((operation) => operation.id !== result.operation.id)
-        ].slice(0, 100));
-        refreshes.push(refreshCurrentFileListing());
-      }
-      setSuccessNotice(t("notifications.operationSucceeded"));
-      setStatus("ready");
-      void Promise.all(refreshes).catch((nextError: unknown) => {
-        setError(toErrorMessage(nextError));
-      });
-    } catch (nextError) {
-      setStatus("error");
-      setError(toErrorMessage(nextError));
-      throw nextError;
-    }
-  }
-
-  async function requestFolderCreate(folderName: string) {
-    if (!selectedStoragePoolId || !selectedStoragePool) {
-      throw new Error(t("workspace.actions.noSession"));
-    }
-
-    await requestFolderCreateAt({
-      storagePoolId: selectedStoragePool.id,
-      parentPath: currentPath,
-      name: folderName
-    });
-  }
-
-  function selectStoragePool(poolId: string) {
-    const pool = storagePoolOptions.find((item) => item.id === poolId);
-    if (!pool) {
-      return;
-    }
-
-    preferredStoragePoolIdRef.current = pool.id;
-    writeStoredStoragePoolId(pool.id);
-
-    beginFileListingRequest(true);
-    selectedStoragePoolIdRef.current = pool.id;
-    currentPathRef.current = pool.path;
-    activeSearchQueryRef.current = "";
-    setSearchQuery("");
-    setSearchResults(null);
-    setSearchNextCursor(null);
-    setComposerPath(null);
-    setWarningNotice(null);
-    setSelectedFilePath(null);
-    setPreviewMeta(null);
-    setTextPreview(null);
-    setPreviewError(null);
-    setEditorMeta(null);
-    setEntries([]);
-    setGitStatus(null);
-    setSelectedStoragePoolId(pool.id);
-    setCurrentPath(pool.path);
-  }
-
-  function openDownloadedDirectory(storagePoolId: string, pathname: string) {
-    setMobileView("workspace");
-    setFilesPanelActivationId((current) => current + 1);
-    if (selectedStoragePoolIdRef.current !== storagePoolId) {
-      pendingDownloadedDirectoryRef.current = { storagePoolId, path: pathname };
-      selectStoragePool(storagePoolId);
-      return;
-    }
-    void openDirectory(pathname);
-  }
-
-  function beginFileListingRequest(visible = false): number {
-    fileListingRequestId.current += 1;
-    setFileListingLoading(visible);
-    return fileListingRequestId.current;
-  }
-
-  function finishFileListingRequest(requestId: number): boolean {
-    if (!isCurrentFileListingRequest(requestId)) {
-      return false;
-    }
-    setFileListingLoading(false);
-    return true;
-  }
-
-  function beginSessionViewRequest(): number {
-    sessionViewRequestId.current += 1;
-    setSessionEventCursor(null);
-    setAgentToolActivities([]);
-    setRetryJobId(null);
-    return sessionViewRequestId.current;
-  }
-
-  function isCurrentSessionViewRequest(requestId: number): boolean {
-    return sessionViewRequestId.current === requestId;
-  }
-
-  function isCurrentFileListingRequest(requestId: number): boolean {
-    return fileListingRequestId.current === requestId;
-  }
-
-  function commitFileListing(requestId: number, listing: FileListing): boolean {
-    if (!isCurrentFileListingRequest(requestId)) {
-      return false;
-    }
-    setEntries(listing.entries);
-    setGitStatus(listing.git);
-    setFileListingLoading(false);
-    return true;
-  }
-
-  function openEntry(entry: FileEntry) {
-    if (!entry.isSafe) {
-      return;
-    }
-    if (entry.kind === "directory") {
-      void openDirectory(entry.path);
-      return;
-    }
-    if (entry.kind === "file") {
-      setSelectedFilePath(entry.path);
-      setMobileView("workspace");
-    }
-  }
-
   async function playSelectedOnVodPlayer(expectedSessionId?: string) {
     if (!selectedStoragePoolId || !selectedFilePath || previewMeta?.previewKind !== "video") {
       return;
@@ -2545,82 +1067,6 @@ function AppContent() {
     setMobileView("chat");
   }
 
-  async function openWorkspacePath(pathname: string) {
-    if (!selectedStoragePoolId || !selectedStoragePool) {
-      setWarningNotice(t("workspace.selectStoragePoolBody"));
-      return;
-    }
-
-    setMobileView("workspace");
-    setFilesPanelActivationId((current) => current + 1);
-    setStatus("loading");
-    setError(null);
-    setPreviewError(null);
-    const fileRequestId = beginFileListingRequest(true);
-    const requestStoragePoolId = selectedStoragePool.id;
-    const hadActiveSearch = Boolean(activeSearchQueryRef.current);
-    try {
-      const linkedMeta = await getFileMeta(selectedStoragePool.id, pathname);
-      if (
-        selectedStoragePoolIdRef.current !== requestStoragePoolId
-      ) {
-        return;
-      }
-      if (linkedMeta.kind === "directory") {
-        await openDirectory(linkedMeta.path);
-        return;
-      }
-
-      activeSearchQueryRef.current = "";
-      setSearchQuery("");
-      setSearchResults(null);
-      setSearchNextCursor(null);
-      const parentPath = workspaceParentPath(linkedMeta.path);
-      if (currentPathRef.current !== parentPath || hadActiveSearch) {
-        await openDirectory(parentPath);
-        if (
-          selectedStoragePoolIdRef.current !== requestStoragePoolId
-        ) {
-          return;
-        }
-      }
-      setSelectedFilePath(linkedMeta.path);
-      finishFileListingRequest(fileRequestId);
-      setStatus("ready");
-    } catch (nextError) {
-      if (
-          selectedStoragePoolIdRef.current !== requestStoragePoolId
-      ) {
-        return;
-      }
-      finishFileListingRequest(fileRequestId);
-      setError(toErrorMessage(nextError));
-      setStatus("error");
-    }
-  }
-
-  function goUp() {
-    if (!selectedStoragePool || currentPath === selectedStoragePool.path) {
-      return;
-    }
-    const nextPath = currentPath.split("/").slice(0, -1).join("/") || ".";
-    void openDirectory(nextPath);
-  }
-
-  function goToBreadcrumb(index: number) {
-    if (!selectedStoragePool) {
-      return;
-    }
-    const nextPath = index < 0 ? selectedStoragePool.path : breadcrumbs.slice(0, index + 1).join("/");
-    void openDirectory(nextPath || selectedStoragePool.path);
-  }
-
-  function goToStoragePool() {
-    if (selectedStoragePool) {
-      void openDirectory(selectedStoragePool.path);
-    }
-  }
-
   function startResize(event: PointerEvent<HTMLButtonElement>) {
     event.preventDefault();
     setResizing(true);
@@ -2655,7 +1101,7 @@ function AppContent() {
         sessions={sessions}
         activeSessionId={activeSessionId}
         transcript={transcript}
-        transcriptPhase={transcriptState.phase}
+        transcriptPhase={transcriptPhase}
         initialDataLoading={initialSessionLoading || initialModelSettingsLoading}
         activeCapabilityApprovals={capabilityApprovals}
         agentToolActivities={agentToolActivities}
@@ -2894,6 +1340,8 @@ function AppContent() {
           dockerForm={dockerSettingsForm}
           vmForm={vmSettingsForm}
           systemInfo={systemInfo}
+          statusScreenSettings={statusScreenSettings}
+          statusScreenSnapshot={statusScreenSnapshot}
           buildInfo={buildInfo}
           buildInfoError={resourceStates.buildInfo.error}
           toolPolicyForm={toolPolicyForm}
@@ -2902,19 +1350,20 @@ function AppContent() {
           networkSummary={settingsNetwork}
           bluetoothStatus={settingsBluetooth}
           resolvedLocale={resolvedLocale}
-          onClose={() => { closeSettings(); void getSessions().then(setSessions).catch(() => {}); }}
+          onClose={() => { closeSettings(); void reloadSessions(); }}
           onOpenVoiceSession={(sessionId) => {
             void getSessions().then(async (nextSessions) => {
               const voice = nextSessions.find((item) => item.id === sessionId);
               if (!voice) return;
-              setSessions(nextSessions);
-              settingsResources.close();
+              await reloadSessions();
+              closeSettingsResources();
               setSettingsOpen(false);
               navigation.openApp("agent");
               await selectSession(voice);
             }).catch((nextError: unknown) => setError(toErrorMessage(nextError)));
           }}
           onRequestSystemPower={handleSystemPower}
+          onStatusScreenSettingsChange={setStatusScreenSettings}
           onFormChange={setModelSettingsForm}
           onDockerFormChange={setDockerSettingsForm}
           onVmFormChange={setVmSettingsForm}
@@ -2943,66 +1392,4 @@ function AppContent() {
       <BrowserPlayer />
     </main>
   );
-}
-
-function searchDateBoundary(value: string, endOfDay: boolean): string | undefined {
-  if (!value) return undefined;
-  return `${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`;
-}
-
-function optionalSearchNumber(value: string): number | undefined {
-  if (!value.trim()) return undefined;
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : undefined;
-}
-
-function indexSearchResultToFileEntry(result: IndexSearchResult): FileEntry {
-  return {
-    name: result.name,
-    path: result.path,
-    kind: "file",
-    sizeBytes: result.sizeBytes,
-    modifiedAt: new Date(result.mtimeMs).toISOString(),
-    isSafe: true,
-    ...(result.mimeType ? { mimeType: result.mimeType } : {})
-  };
-}
-
-function optionalProperty<Key extends string, Value>(key: Key, value: Value | undefined): { [Property in Key]?: Value } {
-  return value === undefined ? {} : { [key]: value } as { [Property in Key]?: Value };
-}
-
-function renamedPath(candidatePath: string, sourcePath: string, targetPath: string): string | null {
-  if (candidatePath === sourcePath) {
-    return targetPath;
-  }
-  if (candidatePath.startsWith(`${sourcePath}/`)) {
-    return `${targetPath}${candidatePath.slice(sourcePath.length)}`;
-  }
-  return null;
-}
-
-function sessionWorkspacePath(storagePoolId: string, relativePath: string): string {
-  if (!storagePoolId) return ".";
-  return joinNasPath(storagePoolId, relativePath);
-}
-
-export function isPathWithinStoragePool(pathname: string, poolPath: string): boolean {
-  const normalizedPath = pathname.replaceAll("\\", "/").replace(/^\.\/+/, "");
-  if (normalizedPath.split("/").some((segment) => segment === ".." || segment.length === 0)) {
-    return false;
-  }
-  if (!normalizedPath || normalizedPath === ".") {
-    return poolPath === ".";
-  }
-  if (normalizedPath.startsWith("/")) {
-    return false;
-  }
-
-  const normalizedPoolPath = poolPath.replaceAll("\\", "/").replace(/^\.\/+/, "").replace(/\/+$/u, "");
-  if (!normalizedPoolPath || normalizedPoolPath === ".") {
-    return true;
-  }
-
-  return normalizedPath === normalizedPoolPath || normalizedPath.startsWith(`${normalizedPoolPath}/`);
 }

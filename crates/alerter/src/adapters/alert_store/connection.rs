@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 
 use crate::error::AlerterError;
 
@@ -9,9 +9,15 @@ pub(super) fn open(path: &Path) -> Result<Connection, AlerterError> {
     if !path.exists() {
         return Err(AlerterError::AlertSchemaUnavailable);
     }
-    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    connection.busy_timeout(Duration::from_secs(5))?;
-    connection.pragma_update(None, "foreign_keys", "ON")?;
+    let connection = cyberos_sqlite::open_with_options(
+        path,
+        cyberos_sqlite::ConnectionOptions {
+            access: cyberos_sqlite::AccessMode::ReadWrite,
+            busy_timeout: Duration::from_secs(5),
+            wal: false,
+            no_mutex: false,
+        },
+    )?;
 
     let alerts_ready: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'monitoring_alert_rules')",

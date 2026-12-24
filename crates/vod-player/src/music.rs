@@ -3,8 +3,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, params};
+use cyberos_sqlite::{AccessMode, ConnectionOptions};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -468,18 +470,16 @@ pub fn save_play_event(database_path: &Path, event: &PlayEvent) -> Result<(), Vo
 }
 
 fn open_database(path: &Path) -> Result<Connection, VodError> {
-    let connection = Connection::open_with_flags(
+    cyberos_sqlite::open_with_options(
         path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ConnectionOptions {
+            access: AccessMode::ReadWrite,
+            busy_timeout: Duration::from_millis(250),
+            wal: false,
+            no_mutex: true,
+        },
     )
-    .map_err(database_error)?;
-    connection
-        .busy_timeout(std::time::Duration::from_millis(250))
-        .map_err(database_error)?;
-    connection
-        .pragma_update(None, "foreign_keys", "ON")
-        .map_err(database_error)?;
-    Ok(connection)
+    .map_err(database_error)
 }
 fn database_error(error: rusqlite::Error) -> VodError {
     VodError::unavailable(

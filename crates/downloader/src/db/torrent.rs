@@ -14,12 +14,16 @@ impl Db {
                 [],
                 |row| row.get(0),
             ).map_err(DownloadError::database)?;
-            Ok(count.max(0) as usize)
+            usize::try_from(count).map_err(|_| {
+                DownloadError::database("torrent count is outside usize range")
+            })
         }).await
     }
 
     pub async fn claim_torrent(&self, worker_id: &str, lease: Duration) -> DbResult<Option<Task>> {
-        let limit = self.settings().await?.bt_concurrency as i64;
+        let limit = i64::try_from(self.settings().await?.bt_concurrency).map_err(|_| {
+            DownloadError::database("torrent concurrency is outside SQLite integer range")
+        })?;
         let worker_id = worker_id.to_owned();
         self.call(move |connection| {
             let now = now_iso();

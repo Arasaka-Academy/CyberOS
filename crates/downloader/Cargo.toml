@@ -13,6 +13,7 @@ rand.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 rusqlite.workspace = true
+cyberos-sqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -27,6 +28,9 @@ uuid.workspace = true
 librqbit = { version = "=9.0.1", default-features = false, features = ["rust-tls"] }
 
 librqbit-tracker-comms = { version = "=9.0.1", features = ["public-network-only"] }
+
+cyberos-runtime.workspace = true
+cyberos-storage.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

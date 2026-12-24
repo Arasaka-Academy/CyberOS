@@ -33,7 +33,8 @@ impl Db {
                 "SELECT COALESCE(SUM(reserved_bytes), 0) FROM download_space_reservations WHERE storage_pool_id = ? AND task_id <> ?",
                 params![pool_id, task_id], |row| row.get(0),
             ).map_err(DownloadError::database)?;
-            let needed = required.saturating_add(minimum_free).saturating_add(other.max(0) as u64);
+            let other = cyberos_sqlite::i64_to_u64(other).map_err(DownloadError::database)?;
+            let needed = required.saturating_add(minimum_free).saturating_add(other);
             if needed > available {
                 return Err(DownloadError::new(ErrorCode::DiskSpace, "not enough unreserved disk space for download", false));
             }
@@ -84,8 +85,10 @@ impl Db {
             ).map_err(DownloadError::database)?;
             let rows = statement.query_map([], |row| Ok(PublishJournal {
                 task_id: row.get(0)?, operation_id: row.get(1)?, worker_id: row.get(2)?,
-                device: row.get::<_, i64>(3)? as u64, inode: row.get::<_, i64>(4)? as u64,
-                size_bytes: row.get::<_, i64>(5)? as u64, sha256: row.get(6)?,
+                device: cyberos_sqlite::i64_to_u64_sql(row.get(3)?, 3)?,
+                inode: cyberos_sqlite::i64_to_u64_sql(row.get(4)?, 4)?,
+                size_bytes: cyberos_sqlite::i64_to_u64_sql(row.get(5)?, 5)?,
+                sha256: row.get(6)?,
             })).map_err(DownloadError::database)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(DownloadError::database)
         }).await

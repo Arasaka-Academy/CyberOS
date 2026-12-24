@@ -20,6 +20,7 @@ import type {
 
 export type SettingsSectionId =
   | "overview"
+  | "status-screen"
   | "notifications"
   | "system-profile"
   | "version"
@@ -192,12 +193,17 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   {
     id: "operations",
     group: "system"
+  },
+  {
+    id: "status-screen",
+    group: "system"
   }
 ];
 
 const SECTION_TITLE_KEYS = {
   notifications: "browserNotifications.sectionTitle",
   overview: "settings.sections.overview.title",
+  "status-screen": "settings.statusScreen.title",
   "system-profile": "settings.sections.systemProfile.title",
   version: "settings.sections.version.title",
   "model-providers": "settings.sections.modelProviders.title",
@@ -229,6 +235,7 @@ const SECTION_TITLE_KEYS = {
 const SECTION_DESCRIPTION_KEYS = {
   notifications: "browserNotifications.sectionDescription",
   overview: "settings.sections.overview.description",
+  "status-screen": "settings.statusScreen.description",
   "system-profile": "settings.sections.systemProfile.description",
   version: "settings.sections.version.description",
   "model-providers": "settings.sections.modelProviders.description",

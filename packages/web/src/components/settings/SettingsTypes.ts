@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import type { BuildInfo, DockerSettings, VmSettings, DownloadSettings, IndexerOverview, IndexerSettings, NetworkSummary, StoragePool, ModelProviderSettings, PhotoLibrarySettings, PhotoLibraryStatus, PhotoProcessingSettings, SystemInfo, SystemPowerAction, WifiStatus, BluetoothStatus } from "../../api.js";
+import type { BuildInfo, DockerSettings, VmSettings, DownloadSettings, IndexerOverview, IndexerSettings, NetworkSummary, StoragePool, ModelProviderSettings, PhotoLibrarySettings, PhotoLibraryStatus, PhotoProcessingSettings, SystemInfo, SystemPowerAction, WifiStatus, BluetoothStatus, StatusScreenSettings, StatusScreenSnapshot } from "../../api.js";
 import type { DockerSettingsFormState, VmSettingsFormState, ModelProviderFormState, SettingsSectionId, ToolPolicyFormState } from "../../config/settings.js";
 import type { LanguagePreference, SupportedLocale } from "../../i18n/locale.js";
 import type { SettingsResourceKey, SettingsResourceSnapshot } from "./settings-resources.js";
@@ -26,6 +26,8 @@ export interface SettingsModalProps {
   photoProcessingSettings: PhotoProcessingSettings | null;
   settings: ModelProviderSettings | null;
   systemInfo: SystemInfo | null;
+  statusScreenSettings?: StatusScreenSettings | null;
+  statusScreenSnapshot?: StatusScreenSnapshot | null;
   buildInfo: BuildInfo | null;
   buildInfoError: string | null;
   toolPolicyForm: ToolPolicyFormState;
@@ -37,6 +39,7 @@ export interface SettingsModalProps {
   onClose: () => void;
   onOpenVoiceSession?: (sessionId: string) => void;
   onRequestSystemPower?: (action: SystemPowerAction) => Promise<boolean>;
+  onStatusScreenSettingsChange?: (settings: StatusScreenSettings) => void;
   onFormChange: (form: ModelProviderFormState) => void;
   onDockerFormChange: (form: DockerSettingsFormState) => void;
   vmForm: VmSettingsFormState;

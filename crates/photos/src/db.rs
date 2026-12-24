@@ -103,7 +103,7 @@ impl ProcessingSettings {
     fn validate(self) -> DbResult<Self> {
         check(
             "processingConcurrency",
-            self.processing_concurrency as u64,
+            u64::try_from(self.processing_concurrency).map_err(PhotosError::database)?,
             1,
             4,
         )?;
@@ -190,16 +190,7 @@ impl Db {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(PhotosError::storage)?;
         }
-        let connection = Connection::open(path).map_err(PhotosError::database)?;
-        connection
-            .pragma_update(None, "journal_mode", "WAL")
-            .map_err(PhotosError::database)?;
-        connection
-            .pragma_update(None, "foreign_keys", "ON")
-            .map_err(PhotosError::database)?;
-        connection
-            .pragma_update(None, "busy_timeout", 30_000)
-            .map_err(PhotosError::database)?;
+        let connection = cyberos_sqlite::open(path).map_err(PhotosError::database)?;
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(PhotosError::database)?;
@@ -576,7 +567,7 @@ impl Db {
             ensure_job_owned(&transaction, &job.id, &worker_id)?;
             let matched: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM photos_assets a JOIN photos_asset_metadata m ON m.asset_id = a.id WHERE a.storage_pool_id = ? AND a.path = ? AND a.status = 'ready' AND a.source_device = ? AND a.source_inode = ? AND a.source_size_bytes = ? AND a.source_mtime_ns = ? AND a.source_ctime_ns = ? AND a.derivative_schema_version = 1 AND m.schema_version = ? AND a.sidecar_path IS ? AND a.sidecar_device IS ? AND a.sidecar_inode IS ? AND a.sidecar_size_bytes IS ? AND a.sidecar_mtime_ns IS ? AND a.sidecar_ctime_ns IS ?)",
-                params![job.storage_pool_id, path, source.device as i64, source.inode as i64, source.size as i64, source.mtime_ns, source.ctime_ns, METADATA_SCHEMA_VERSION, sidecar_path, sidecar_identity.map(|v| v.device as i64), sidecar_identity.map(|v| v.inode as i64), sidecar_identity.map(|v| v.size as i64), sidecar_identity.map(|v| v.mtime_ns), sidecar_identity.map(|v| v.ctime_ns)],
+                params![job.storage_pool_id, path, i64_from(source.device)?, i64_from(source.inode)?, i64_from(source.size)?, source.mtime_ns, source.ctime_ns, METADATA_SCHEMA_VERSION, sidecar_path, sidecar_identity.map(|v| i64_from(v.device)).transpose()?, sidecar_identity.map(|v| i64_from(v.inode)).transpose()?, sidecar_identity.map(|v| i64_from(v.size)).transpose()?, sidecar_identity.map(|v| v.mtime_ns), sidecar_identity.map(|v| v.ctime_ns)],
                 |row| row.get(0),
             ).map_err(PhotosError::database)?;
             if matched {
@@ -608,11 +599,11 @@ impl Db {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(PhotosError::database)?;
             ensure_job_owned(&transaction, &job.id, &worker_id)?;
             let reserved: i64 = transaction.query_row("SELECT COALESCE(SUM(reserved_bytes),0) FROM photos_space_reservations WHERE storage_pool_id = ?", [&reservation_scope], |row| row.get(0)).map_err(PhotosError::database)?;
-            let reserved = reserved.max(0) as u64;
+            let reserved = u64_from(reserved)?;
             if available.saturating_sub(reserved).saturating_sub(minimum_free) < bytes {
                 return Err(PhotosError::new(ErrorCode::DiskSpace, "Insufficient space for Photos processing", false));
             }
-            transaction.execute("INSERT INTO photos_space_reservations (id,job_id,storage_pool_id,path,reserved_bytes,updated_at) VALUES (?,?,?,?,?,?)", params![id, job.id, reservation_scope, path, bytes as i64, now_iso()]).map_err(PhotosError::database)?;
+            transaction.execute("INSERT INTO photos_space_reservations (id,job_id,storage_pool_id,path,reserved_bytes,updated_at) VALUES (?,?,?,?,?,?)", params![id, job.id, reservation_scope, path, i64_from(bytes)?, now_iso()]).map_err(PhotosError::database)?;
             transaction.commit().map_err(PhotosError::database)
         }).await?;
         Ok(result)
@@ -633,7 +624,7 @@ impl Db {
         let storage_pool_id = storage_pool_id.to_owned();
         self.call(move |connection| {
             let value: i64 = connection.query_row("SELECT COALESCE(SUM(reserved_bytes),0) FROM photos_space_reservations WHERE storage_pool_id = ?", [storage_pool_id], |row| row.get(0)).map_err(PhotosError::database)?;
-            Ok(value.max(0) as u64)
+            u64_from(value)
         }).await
     }
 
@@ -735,7 +726,7 @@ impl Db {
             let result = serde_json::to_string(&record).map_err(PhotosError::database)?;
             transaction.execute(
                 "INSERT INTO photos_publish_journal (operation_id,job_id,asset_id,source_path,thumbnail_temp_path,thumbnail_path,preview_temp_path,preview_path,source_device,source_inode,source_size_bytes,result_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(operation_id) DO UPDATE SET result_json = excluded.result_json",
-                params![record.operation_id, record.job_id, record.asset_id, record.path, record.processed.thumbnail_temp_path.to_string_lossy(), record.processed.thumbnail_path.to_string_lossy(), record.processed.preview_temp_path.to_string_lossy(), record.processed.preview_path.to_string_lossy(), record.source_identity.device as i64, record.source_identity.inode as i64, record.source_identity.size as i64, result, now_iso()],
+                params![record.operation_id, record.job_id, record.asset_id, record.path, record.processed.thumbnail_temp_path.to_string_lossy(), record.processed.thumbnail_path.to_string_lossy(), record.processed.preview_temp_path.to_string_lossy(), record.processed.preview_path.to_string_lossy(), i64_from(record.source_identity.device)?, i64_from(record.source_identity.inode)?, i64_from(record.source_identity.size)?, result, now_iso()],
             ).map_err(PhotosError::database)?;
             transaction.commit().map_err(PhotosError::database)?;
             Ok(())
@@ -931,7 +922,7 @@ fn record_failed_asset_connection(
         .optional()
         .map_err(PhotosError::database)?
         .unwrap_or_else(|| Uuid::new_v4().to_string());
-    connection.execute("INSERT INTO photos_assets (id,storage_pool_id,path,name,mime_type,size_bytes,mtime_ms,taken_at,taken_at_source,status,error,error_code,error_retryable,source_device,source_inode,source_size_bytes,source_mtime_ns,source_ctime_ns,derivative_schema_version,scan_generation,library_updated_at,indexed_at) VALUES (?,?,?,?,'application/octet-stream',?,?,?,?, 'failed',?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(storage_pool_id,path) DO UPDATE SET name=excluded.name,size_bytes=excluded.size_bytes,mtime_ms=excluded.mtime_ms,status='failed',error=excluded.error,error_code=excluded.error_code,error_retryable=excluded.error_retryable,source_device=excluded.source_device,source_inode=excluded.source_inode,source_size_bytes=excluded.source_size_bytes,source_mtime_ns=excluded.source_mtime_ns,source_ctime_ns=excluded.source_ctime_ns,scan_generation=excluded.scan_generation,library_updated_at=excluded.library_updated_at,indexed_at=excluded.indexed_at", params![id,job.storage_pool_id,path,name,identity.size as i64,identity.mtime_ns/1_000_000,iso_from_ns(identity.mtime_ns),"file_mtime",message,code,i64::from(retryable),identity.device as i64,identity.inode as i64,identity.size as i64,identity.mtime_ns,identity.ctime_ns,job.scan_generation,job.library_updated_at,now_iso()]).map_err(PhotosError::database)?;
+    connection.execute("INSERT INTO photos_assets (id,storage_pool_id,path,name,mime_type,size_bytes,mtime_ms,taken_at,taken_at_source,status,error,error_code,error_retryable,source_device,source_inode,source_size_bytes,source_mtime_ns,source_ctime_ns,derivative_schema_version,scan_generation,library_updated_at,indexed_at) VALUES (?,?,?,?,'application/octet-stream',?,?,?,?, 'failed',?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(storage_pool_id,path) DO UPDATE SET name=excluded.name,size_bytes=excluded.size_bytes,mtime_ms=excluded.mtime_ms,status='failed',error=excluded.error,error_code=excluded.error_code,error_retryable=excluded.error_retryable,source_device=excluded.source_device,source_inode=excluded.source_inode,source_size_bytes=excluded.source_size_bytes,source_mtime_ns=excluded.source_mtime_ns,source_ctime_ns=excluded.source_ctime_ns,scan_generation=excluded.scan_generation,library_updated_at=excluded.library_updated_at,indexed_at=excluded.indexed_at", params![id,job.storage_pool_id,path,name,i64_from(identity.size)?,identity.mtime_ns/1_000_000,iso_from_ns(identity.mtime_ns),"file_mtime",message,code,i64::from(retryable),i64_from(identity.device)?,i64_from(identity.inode)?,i64_from(identity.size)?,identity.mtime_ns,identity.ctime_ns,job.scan_generation,job.library_updated_at,now_iso()]).map_err(PhotosError::database)?;
     Ok(())
 }
 
@@ -993,7 +984,7 @@ fn write_record(transaction: &rusqlite::Transaction<'_>, record: &PublishRecord)
     let metadata = &record.processed.metadata;
     transaction.execute(
         "INSERT INTO photos_assets (id,storage_pool_id,path,name,mime_type,size_bytes,mtime_ms,content_hash,width,height,orientation,taken_at,taken_at_source,thumbnail_key,preview_key,status,error,error_code,error_retryable,source_device,source_inode,source_size_bytes,source_mtime_ns,source_ctime_ns,sidecar_path,sidecar_device,sidecar_inode,sidecar_size_bytes,sidecar_mtime_ns,sidecar_ctime_ns,derivative_schema_version,scan_generation,library_updated_at,indexed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready',NULL,NULL,0,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(storage_pool_id,path) DO UPDATE SET name=excluded.name,mime_type=excluded.mime_type,size_bytes=excluded.size_bytes,mtime_ms=excluded.mtime_ms,content_hash=excluded.content_hash,width=excluded.width,height=excluded.height,orientation=excluded.orientation,taken_at=excluded.taken_at,taken_at_source=excluded.taken_at_source,thumbnail_key=excluded.thumbnail_key,preview_key=excluded.preview_key,status='ready',error=NULL,error_code=NULL,error_retryable=0,source_device=excluded.source_device,source_inode=excluded.source_inode,source_size_bytes=excluded.source_size_bytes,source_mtime_ns=excluded.source_mtime_ns,source_ctime_ns=excluded.source_ctime_ns,sidecar_path=excluded.sidecar_path,sidecar_device=excluded.sidecar_device,sidecar_inode=excluded.sidecar_inode,sidecar_size_bytes=excluded.sidecar_size_bytes,sidecar_mtime_ns=excluded.sidecar_mtime_ns,sidecar_ctime_ns=excluded.sidecar_ctime_ns,derivative_schema_version=1,scan_generation=excluded.scan_generation,library_updated_at=excluded.library_updated_at,indexed_at=excluded.indexed_at",
-        params![record.asset_id,record.storage_pool_id,record.path,record.name,record.processed.mime_type,record.source_identity.size as i64,record.source_identity.mtime_ns/1_000_000,record.processed.content_hash,record.processed.width,record.processed.height,record.processed.orientation,record.processed.taken_at,record.processed.taken_at_source,record.processed.thumbnail_key,record.processed.preview_key,record.source_identity.device as i64,record.source_identity.inode as i64,record.source_identity.size as i64,record.source_identity.mtime_ns,record.source_identity.ctime_ns,record.sidecar_path,record.sidecar_identity.map(|v|v.device as i64),record.sidecar_identity.map(|v|v.inode as i64),record.sidecar_identity.map(|v|v.size as i64),record.sidecar_identity.map(|v|v.mtime_ns),record.sidecar_identity.map(|v|v.ctime_ns),record.scan_generation,record.library_updated_at,now_iso()],
+        params![record.asset_id,record.storage_pool_id,record.path,record.name,record.processed.mime_type,i64_from(record.source_identity.size)?,record.source_identity.mtime_ns/1_000_000,record.processed.content_hash,record.processed.width,record.processed.height,record.processed.orientation,record.processed.taken_at,record.processed.taken_at_source,record.processed.thumbnail_key,record.processed.preview_key,i64_from(record.source_identity.device)?,i64_from(record.source_identity.inode)?,i64_from(record.source_identity.size)?,record.source_identity.mtime_ns,record.source_identity.ctime_ns,record.sidecar_path,record.sidecar_identity.map(|v| i64_from(v.device)).transpose()?,record.sidecar_identity.map(|v| i64_from(v.inode)).transpose()?,record.sidecar_identity.map(|v| i64_from(v.size)).transpose()?,record.sidecar_identity.map(|v|v.mtime_ns),record.sidecar_identity.map(|v|v.ctime_ns),record.scan_generation,record.library_updated_at,now_iso()],
     ).map_err(PhotosError::database)?;
     let asset_id: String = transaction
         .query_row(
@@ -1010,7 +1001,7 @@ fn write_record(transaction: &rusqlite::Transaction<'_>, record: &PublishRecord)
         .map_err(PhotosError::database)?;
     transaction.execute(
         "INSERT INTO photos_asset_metadata (asset_id,schema_version,status,media_kind,captured_at,captured_at_local,capture_offset_minutes,capture_source,duration_ms,container,video_codec,audio_codec,camera_make,camera_model,software,body_serial,lens_make,lens_model,lens_serial,iso,exposure_time_seconds,aperture,focal_length_mm,focal_length_35_mm,exposure_bias_ev,exposure_program,metering_mode,flash,white_balance,title,description,creator,copyright,rating,gps_latitude,gps_longitude,gps_altitude_m,gps_direction_deg,raw_metadata_json,warnings_json,sidecar_path,sidecar_size_bytes,sidecar_mtime_ms,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        params![asset_id,metadata.schema_version,metadata.status,media_kind(metadata.media_kind),metadata.captured_at,metadata.captured_at_local,metadata.capture_offset_minutes,metadata.capture_source,metadata.duration_ms.map(|value| value as i64),metadata.container,metadata.video_codec,metadata.audio_codec,metadata.camera_make,metadata.camera_model,metadata.software,metadata.body_serial,metadata.lens_make,metadata.lens_model,metadata.lens_serial,metadata.iso,metadata.exposure_time_seconds,metadata.aperture,metadata.focal_length_mm,metadata.focal_length_35_mm,metadata.exposure_bias_ev,metadata.exposure_program,metadata.metering_mode,metadata.flash,metadata.white_balance,metadata.title,metadata.description,metadata.creator,metadata.copyright,metadata.rating,metadata.gps_latitude,metadata.gps_longitude,metadata.gps_altitude_m,metadata.gps_direction_deg,serde_json::to_string(&metadata.raw_metadata).map_err(PhotosError::database)?,serde_json::to_string(&metadata.warnings).map_err(PhotosError::database)?,metadata.sidecar_path,metadata.sidecar_size_bytes.map(|value| value as i64),metadata.sidecar_mtime_ms,now_iso()],
+        params![asset_id,metadata.schema_version,metadata.status,media_kind(metadata.media_kind),metadata.captured_at,metadata.captured_at_local,metadata.capture_offset_minutes,metadata.capture_source,metadata.duration_ms.map(i64_from).transpose()? ,metadata.container,metadata.video_codec,metadata.audio_codec,metadata.camera_make,metadata.camera_model,metadata.software,metadata.body_serial,metadata.lens_make,metadata.lens_model,metadata.lens_serial,metadata.iso,metadata.exposure_time_seconds,metadata.aperture,metadata.focal_length_mm,metadata.focal_length_35_mm,metadata.exposure_bias_ev,metadata.exposure_program,metadata.metering_mode,metadata.flash,metadata.white_balance,metadata.title,metadata.description,metadata.creator,metadata.copyright,metadata.rating,metadata.gps_latitude,metadata.gps_longitude,metadata.gps_altitude_m,metadata.gps_direction_deg,serde_json::to_string(&metadata.raw_metadata).map_err(PhotosError::database)?,serde_json::to_string(&metadata.warnings).map_err(PhotosError::database)?,metadata.sidecar_path,metadata.sidecar_size_bytes.map(i64_from).transpose()? ,metadata.sidecar_mtime_ms,now_iso()],
     ).map_err(PhotosError::database)?;
     transaction
         .execute(
@@ -1028,7 +1019,7 @@ fn write_record(transaction: &rusqlite::Transaction<'_>, record: &PublishRecord)
         )
         .map_err(PhotosError::database)?;
     for value in &metadata.values {
-        transaction.execute("INSERT INTO photos_metadata_values (asset_id,source,key,value_type,text_value,normalized_text_value,number_value,date_value,boolean_value,sensitive,ordinal) VALUES (?,?,?,?,?,?,?,?,?,?,?)", params![asset_id,value.source,value.key,value.value_type,value.text_value,value.text_value.as_ref().map(|v|v.to_lowercase()),value.number_value,value.date_value,value.boolean_value.map(i64::from),i64::from(value.sensitive),value.ordinal as i64]).map_err(PhotosError::database)?;
+        transaction.execute("INSERT INTO photos_metadata_values (asset_id,source,key,value_type,text_value,normalized_text_value,number_value,date_value,boolean_value,sensitive,ordinal) VALUES (?,?,?,?,?,?,?,?,?,?,?)", params![asset_id,value.source,value.key,value.value_type,value.text_value,value.text_value.as_ref().map(|v|v.to_lowercase()),value.number_value,value.date_value,value.boolean_value.map(i64::from),i64::from(value.sensitive),i64::try_from(value.ordinal).map_err(|_| PhotosError::new(ErrorCode::Database, "metadata ordinal exceeds SQLite integer range", false))?]).map_err(PhotosError::database)?;
     }
     transaction.execute("INSERT INTO photos_metadata_fts (asset_id,name,path,title,description,creator,copyright,keywords,camera,lens) VALUES (?,?,?,?,?,?,?,?,?,?)", params![asset_id,record.name,record.path,metadata.title,metadata.description,metadata.creator,metadata.copyright,metadata.keywords.join(" "),metadata.camera_model,metadata.lens_model]).map_err(PhotosError::database)?;
     let document_rowid = transaction.last_insert_rowid();
@@ -1191,6 +1182,26 @@ fn now_iso() -> String {
         .format(&Rfc3339)
         .expect("RFC3339 timestamp")
 }
+fn i64_from(value: u64) -> DbResult<i64> {
+    cyberos_sqlite::u64_to_i64(value).map_err(|_| {
+        PhotosError::new(
+            ErrorCode::Database,
+            "Photos value exceeds SQLite integer range",
+            false,
+        )
+    })
+}
+
+fn u64_from(value: i64) -> DbResult<u64> {
+    cyberos_sqlite::i64_to_u64(value).map_err(|_| {
+        PhotosError::new(
+            ErrorCode::Database,
+            "Photos database contains an invalid negative integer",
+            false,
+        )
+    })
+}
+
 fn iso_from_ns(timestamp_ns: i64) -> String {
     OffsetDateTime::from_unix_timestamp_nanos(i128::from(timestamp_ns))
         .ok()

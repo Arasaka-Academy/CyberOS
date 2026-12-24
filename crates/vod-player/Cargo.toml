@@ -18,6 +18,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 
+cyberos-runtime.workspace = true
+cyberos-sqlite.workspace = true
+cyberos-storage.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 ts-rs.workspace = true

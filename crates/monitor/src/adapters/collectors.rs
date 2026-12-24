@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nix::sys::statvfs::statvfs;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::OptionalExtension;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::process::Command;
@@ -392,8 +392,15 @@ impl Collector for CyberOsCollector {
 }
 
 fn collect_cyberos(path: &Path, timestamp_ms: i64) -> Result<Vec<MetricSample>, MonitorError> {
-    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    connection.busy_timeout(Duration::from_secs(5))?;
+    let connection = cyberos_sqlite::open_with_options(
+        path,
+        cyberos_sqlite::ConnectionOptions {
+            access: cyberos_sqlite::AccessMode::ReadOnly,
+            busy_timeout: std::time::Duration::from_secs(5),
+            wal: false,
+            no_mutex: true,
+        },
+    )?;
     connection.pragma_update(None, "query_only", "ON")?;
     let mut samples = Vec::new();
     for (queue, sql) in [

@@ -5,7 +5,7 @@ use std::time::Duration;
 use cyberos_monitoring_contracts::{
     METRICS_SCHEMA_IDENTITY, METRICS_SCHEMA_VERSION, MetricKind, SamplingIntervals, metric,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::domain::rule::{Aggregation, AlertRule, MetricTransform, SeriesValue};
 use crate::error::AlerterError;
@@ -86,8 +86,15 @@ impl MetricsReader for MetricsQuery {
 }
 
 fn open_reader(path: &Path) -> Result<Connection, AlerterError> {
-    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    connection.busy_timeout(Duration::from_secs(5))?;
+    let connection = cyberos_sqlite::open_with_options(
+        path,
+        cyberos_sqlite::ConnectionOptions {
+            access: cyberos_sqlite::AccessMode::ReadOnly,
+            busy_timeout: Duration::from_secs(5),
+            wal: false,
+            no_mutex: true,
+        },
+    )?;
     connection.pragma_update(None, "query_only", "ON")?;
     let version: i64 = connection
         .query_row(

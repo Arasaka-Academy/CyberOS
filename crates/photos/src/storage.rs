@@ -1,16 +1,11 @@
-use std::fs::{File, OpenOptions, ReadDir};
-#[cfg(target_os = "linux")]
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::fs::{File, ReadDir};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-#[cfg(target_os = "linux")]
-use nix::fcntl::{OFlag, OpenHow, ResolveFlag, openat2};
-#[cfg(not(target_os = "linux"))]
-use nix::fcntl::{OFlag, openat};
-#[cfg(not(target_os = "linux"))]
-use nix::sys::stat::Mode;
-use nix::sys::statvfs::fstatvfs;
+use cyberos_storage::{
+    FileIdentity as SecureFileIdentity, MountPolicy, RelativePath, SecureRoot, StorageError,
+    StoragePoolId,
+};
 
 use crate::error::{ErrorCode, PhotosError};
 
@@ -25,25 +20,25 @@ pub struct FileIdentity {
 
 impl FileIdentity {
     pub fn from_file(file: &File) -> Result<Self, PhotosError> {
-        let metadata = file.metadata().map_err(PhotosError::storage)?;
-        if !metadata.is_file() {
-            return Err(PhotosError::new(
-                ErrorCode::InvalidPath,
-                "Media source is not a regular file",
-                false,
-            ));
+        SecureFileIdentity::from_file(file)
+            .map(Self::from_secure)
+            .map_err(map_storage_error)
+    }
+
+    fn from_secure(identity: SecureFileIdentity) -> Self {
+        Self {
+            device: identity.device,
+            inode: identity.inode,
+            size: identity.size,
+            mtime_ns: identity.mtime_ns,
+            ctime_ns: identity.ctime_ns,
         }
-        Ok(identity(&metadata))
     }
 }
 
+#[derive(Debug)]
 pub struct Library {
-    mount: File,
-    root: PathBuf,
-    mountpoint: PathBuf,
-    storage_pool_id: String,
-    mount_id: Option<u64>,
-    require_mount: bool,
+    secure_root: SecureRoot,
     library_relative: PathBuf,
     initial_directory_identity: (u64, u64),
 }
@@ -56,51 +51,26 @@ impl Library {
         require_mount: bool,
     ) -> Result<Self, PhotosError> {
         validate_relative_path(library_path)?;
-        validate_storage_pool_id(storage_pool_id)?;
-        let root = std::fs::canonicalize(data_root).map_err(PhotosError::storage)?;
-        let pool_path = root.join(storage_pool_id);
-        let metadata = std::fs::symlink_metadata(&pool_path).map_err(PhotosError::storage)?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(PhotosError::new(
-                ErrorCode::InvalidPath,
-                "Storage pool must be a real directory",
-                false,
-            ));
-        }
-        let pool_path = std::fs::canonicalize(pool_path).map_err(PhotosError::storage)?;
-        if pool_path != root.join(storage_pool_id) {
-            return Err(PhotosError::new(
-                ErrorCode::InvalidPath,
-                "Storage pool is not a direct child of the CyberOS data root",
-                false,
-            ));
-        }
-        let mount_location = find_mountpoint(&pool_path, require_mount)?;
-        let mountpoint =
-            std::fs::canonicalize(&mount_location.path).map_err(PhotosError::storage)?;
-        if mountpoint != pool_path {
-            return Err(PhotosError::new(
-                ErrorCode::InvalidPath,
-                "Storage mount does not match the selected pool",
-                false,
-            ));
-        }
-        let mount = OpenOptions::new()
-            .read(true)
-            .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-            .open(&mountpoint)
-            .map_err(PhotosError::storage)?;
-        verify_mount_id(&mount, mount_location.mount_id)?;
+        let storage_pool_id =
+            StoragePoolId::try_from(storage_pool_id).map_err(map_storage_error)?;
+        let secure_root = SecureRoot::open(
+            data_root,
+            &storage_pool_id,
+            if require_mount {
+                MountPolicy::Required
+            } else {
+                MountPolicy::Optional
+            },
+        )
+        .map_err(map_storage_error)?;
         let library_relative = normalize_relative(library_path);
-        let directory = open_beneath(&mount, &library_relative, true)?;
+        let relative = relative_path(&library_relative)?;
+        let directory = secure_root
+            .open_directory(&relative)
+            .map_err(map_storage_error)?;
         let metadata = directory.metadata().map_err(PhotosError::storage)?;
         Ok(Self {
-            mount,
-            root,
-            mountpoint,
-            storage_pool_id: storage_pool_id.to_owned(),
-            mount_id: mount_location.mount_id,
-            require_mount,
+            secure_root,
             library_relative,
             initial_directory_identity: (metadata.dev(), metadata.ino()),
         })
@@ -119,7 +89,11 @@ impl Library {
                 false,
             ));
         }
-        let file = open_beneath(&self.mount, &relative, false)?;
+        let relative = relative_path(&relative)?;
+        let file = self
+            .secure_root
+            .open_file(&relative)
+            .map_err(map_storage_error)?;
         let identity = FileIdentity::from_file(&file)?;
         Ok((file, identity))
     }
@@ -150,7 +124,10 @@ impl Library {
                 false,
             ));
         }
-        open_beneath(&self.mount, &relative, true)
+        let relative = relative_path(&relative)?;
+        self.secure_root
+            .open_directory(&relative)
+            .map_err(map_storage_error)
     }
 
     pub fn read_directory(&self, root_relative_path: &Path) -> Result<ReadDir, PhotosError> {
@@ -161,7 +138,10 @@ impl Library {
         // uses the verified pool path; production Linux always enumerates the held fd.
         #[cfg(not(target_os = "linux"))]
         let path = {
-            let path = self.mountpoint.join(normalize_relative(root_relative_path));
+            let path = self
+                .secure_root
+                .path()
+                .join(normalize_relative(root_relative_path));
             if std::fs::canonicalize(&path).map_err(PhotosError::storage)? != path {
                 return Err(PhotosError::new(
                     ErrorCode::InvalidPath,
@@ -184,18 +164,15 @@ impl Library {
     }
 
     pub fn verify_unchanged(&self) -> Result<(), PhotosError> {
-        let current_mount =
-            find_mountpoint(&self.root.join(&self.storage_pool_id), self.require_mount)?;
-        let current_mountpoint =
-            std::fs::canonicalize(&current_mount.path).map_err(PhotosError::storage)?;
-        if current_mountpoint != self.mountpoint || current_mount.mount_id != self.mount_id {
-            return Err(PhotosError::new(
-                ErrorCode::SourceChanged,
-                "Photos storage mount changed during scanning",
-                false,
-            ));
-        }
-        let directory = open_beneath(&self.mount, &self.library_relative, true)?;
+        self.secure_root.verify_mount().map_err(map_storage_error)?;
+        self.secure_root
+            .verify_unchanged()
+            .map_err(map_storage_error)?;
+        let relative = relative_path(&self.library_relative)?;
+        let directory = self
+            .secure_root
+            .open_directory(&relative)
+            .map_err(map_storage_error)?;
         let metadata = directory.metadata().map_err(PhotosError::storage)?;
         if (metadata.dev(), metadata.ino()) != self.initial_directory_identity {
             return Err(PhotosError::new(
@@ -208,23 +185,14 @@ impl Library {
     }
 
     pub fn available_bytes(&self) -> Result<u64, PhotosError> {
-        let stats = fstatvfs(&self.mount).map_err(PhotosError::storage)?;
-        #[cfg(target_os = "linux")]
-        let blocks_available = stats.blocks_available();
-        #[cfg(not(target_os = "linux"))]
-        let blocks_available = u64::from(stats.blocks_available());
-        Ok(blocks_available.saturating_mul(stats.fragment_size()))
+        self.secure_root
+            .available_bytes()
+            .map_err(map_storage_error)
     }
 
     pub fn mountpoint(&self) -> &Path {
-        &self.mountpoint
+        self.secure_root.path()
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct MountLocation {
-    path: PathBuf,
-    mount_id: Option<u64>,
 }
 
 pub fn process_fd_path(file: &File) -> PathBuf {
@@ -268,69 +236,45 @@ fn normalize_relative(path: &Path) -> PathBuf {
         .collect()
 }
 
-fn validate_storage_pool_id(storage_pool_id: &str) -> Result<(), PhotosError> {
-    let path = Path::new(storage_pool_id);
-    if storage_pool_id.is_empty()
-        || path.is_absolute()
-        || path.components().count() != 1
-        || !matches!(path.components().next(), Some(Component::Normal(_)))
-    {
-        return Err(PhotosError::new(
+fn relative_path(path: &Path) -> Result<RelativePath, PhotosError> {
+    if path.as_os_str().is_empty() {
+        Ok(RelativePath::root())
+    } else {
+        RelativePath::try_from(path).map_err(map_storage_error)
+    }
+}
+
+fn map_storage_error(error: StorageError) -> PhotosError {
+    match error {
+        StorageError::InvalidPoolId(_) | StorageError::InvalidRelativePath(_) => {
+            PhotosError::new(ErrorCode::InvalidPath, "Photos path is invalid", false)
+        }
+        StorageError::NotDirectory => PhotosError::new(
             ErrorCode::InvalidPath,
-            "Invalid storage pool id",
+            "Storage pool must be a real directory",
             false,
-        ));
+        ),
+        StorageError::NotRegularFile => PhotosError::new(
+            ErrorCode::InvalidPath,
+            "Media source is not a regular file",
+            false,
+        ),
+        StorageError::MountRequired | StorageError::UnsupportedMount => PhotosError::new(
+            ErrorCode::PhotosStorageUnavailable,
+            "Storage pool is not mounted",
+            true,
+        ),
+        StorageError::MountChanged => PhotosError::new(
+            ErrorCode::SourceChanged,
+            "Photos storage mount changed during scanning",
+            true,
+        ),
+        StorageError::Nix(error) => map_nix_error(error),
+        StorageError::Io(error) => PhotosError::storage(error),
     }
-    Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn open_beneath(
-    directory: &File,
-    relative: &Path,
-    is_directory: bool,
-) -> Result<File, PhotosError> {
-    let relative = if relative.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        relative
-    };
-    let mut flags = OFlag::O_RDONLY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK;
-    if is_directory {
-        flags |= OFlag::O_DIRECTORY;
-    }
-    let how = OpenHow::new().flags(flags).resolve(
-        ResolveFlag::RESOLVE_BENEATH
-            | ResolveFlag::RESOLVE_NO_SYMLINKS
-            | ResolveFlag::RESOLVE_NO_MAGICLINKS
-            | ResolveFlag::RESOLVE_NO_XDEV,
-    );
-    openat2(directory, relative, how)
-        .map(File::from)
-        .map_err(open_error)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn open_beneath(
-    directory: &File,
-    relative: &Path,
-    is_directory: bool,
-) -> Result<File, PhotosError> {
-    let relative = if relative.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        relative
-    };
-    let mut flags = OFlag::O_RDONLY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK;
-    if is_directory {
-        flags |= OFlag::O_DIRECTORY;
-    }
-    openat(directory, relative, flags, Mode::empty())
-        .map(File::from)
-        .map_err(open_error)
-}
-
-fn open_error(error: nix::errno::Errno) -> PhotosError {
+fn map_nix_error(error: nix::errno::Errno) -> PhotosError {
     match error {
         nix::errno::Errno::EXDEV | nix::errno::Errno::ELOOP => PhotosError::new(
             ErrorCode::InvalidPath,
@@ -352,134 +296,15 @@ fn open_error(error: nix::errno::Errno) -> PhotosError {
             "Photos storage has insufficient space",
             false,
         ),
-        _ => PhotosError::storage(error),
+        other => PhotosError::storage(other),
     }
-}
-
-fn identity(metadata: &std::fs::Metadata) -> FileIdentity {
-    FileIdentity {
-        device: metadata.dev(),
-        inode: metadata.ino(),
-        size: metadata.len(),
-        mtime_ns: metadata.mtime().saturating_mul(1_000_000_000) + metadata.mtime_nsec(),
-        ctime_ns: metadata.ctime().saturating_mul(1_000_000_000) + metadata.ctime_nsec(),
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn find_mountpoint(pool_path: &Path, required: bool) -> Result<MountLocation, PhotosError> {
-    let directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC)
-        .open(pool_path)
-        .map_err(PhotosError::storage)?;
-    let visible_id = read_mount_id(&directory)?;
-    let mountinfo =
-        std::fs::read_to_string("/proc/self/mountinfo").map_err(PhotosError::storage)?;
-    match find_mountpoint_in(&mountinfo, pool_path, visible_id) {
-        Some(location) => Ok(location),
-        None if required => Err(PhotosError::new(
-            ErrorCode::PhotosStorageUnavailable,
-            "Storage pool is not mounted",
-            true,
-        )),
-        None => Ok(MountLocation {
-            path: pool_path.to_owned(),
-            mount_id: None,
-        }),
-    }
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn find_mountpoint_in(mountinfo: &str, pool_path: &Path, visible_id: u64) -> Option<MountLocation> {
-    let requested = std::fs::canonicalize(pool_path).ok()?;
-    for line in mountinfo.lines() {
-        let Some((left, right)) = line.split_once(" - ") else {
-            continue;
-        };
-        let left_fields: Vec<_> = left.split_whitespace().collect();
-        if left_fields.len() < 5 || right.split_whitespace().count() < 2 {
-            continue;
-        }
-        let mountpoint = PathBuf::from(unescape_mount_field(left_fields[4]));
-        if std::fs::canonicalize(&mountpoint).ok().as_ref() == Some(&requested)
-            && let Ok(mount_id) = left_fields[0].parse()
-            && mount_id == visible_id
-        {
-            return Some(MountLocation {
-                path: mountpoint,
-                mount_id: Some(mount_id),
-            });
-        }
-    }
-    None
-}
-
-#[cfg(not(target_os = "linux"))]
-fn find_mountpoint(pool_path: &Path, required: bool) -> Result<MountLocation, PhotosError> {
-    if required {
-        return Err(PhotosError::new(
-            ErrorCode::PhotosStorageUnavailable,
-            "Production storage mount verification requires Linux",
-            true,
-        ));
-    }
-    Ok(MountLocation {
-        path: pool_path.to_owned(),
-        mount_id: None,
-    })
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn unescape_mount_field(value: &str) -> String {
-    value
-        .replace("\\040", " ")
-        .replace("\\011", "\t")
-        .replace("\\012", "\n")
-        .replace("\\134", "\\")
-}
-
-#[cfg(target_os = "linux")]
-fn verify_mount_id(file: &File, expected: Option<u64>) -> Result<(), PhotosError> {
-    let Some(expected) = expected else {
-        return Ok(());
-    };
-    if read_mount_id(file)? == expected {
-        Ok(())
-    } else {
-        Err(PhotosError::new(
-            ErrorCode::PhotosStorageUnavailable,
-            "Storage pool mount changed while opening the media library",
-            true,
-        ))
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn read_mount_id(file: &File) -> Result<u64, PhotosError> {
-    let fdinfo = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))
-        .map_err(PhotosError::storage)?;
-    fdinfo
-        .lines()
-        .find_map(|line| line.strip_prefix("mnt_id:").map(str::trim))
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| {
-            PhotosError::new(
-                ErrorCode::PhotosStorageUnavailable,
-                "Storage pool descriptor has no mount identity",
-                true,
-            )
-        })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn verify_mount_id(_file: &File, _expected: Option<u64>) -> Result<(), PhotosError> {
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
 
     #[test]
     fn rejects_fifo_without_waiting_for_a_writer() {
@@ -523,65 +348,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_mountinfo_escapes() {
-        assert_eq!(unescape_mount_field("/mnt/My\\040NAS"), "/mnt/My NAS");
-    }
-
-    #[test]
-    fn selects_the_pool_mount_inside_the_configured_root_and_tracks_mount_id() {
-        let directory = tempfile::tempdir().unwrap();
-        let pool = directory.path().join("pool-a");
-        std::fs::create_dir(&pool).unwrap();
-        let mountinfo = concat!(
-            "35 25 0:31 / /other rw - ext4 /dev/md0 rw\n",
-            "36 25 0:31 / POOL_PATH rw - ext4 /dev/md0 rw\n",
-        );
-        let mountinfo = mountinfo.replace("POOL_PATH", pool.to_str().unwrap());
-        assert_eq!(
-            find_mountpoint_in(&mountinfo, &pool, 36),
-            Some(MountLocation {
-                path: pool,
-                mount_id: Some(36),
-            })
-        );
-    }
-
-    #[test]
-    fn selects_the_visible_pool_mount_when_systemd_stacks_bind_mounts() {
-        let directory = tempfile::tempdir().unwrap();
-        let pool = directory.path().join("pool-a");
-        std::fs::create_dir(&pool).unwrap();
-        let mountinfo = format!(
-            "35 25 0:31 / {0} rw - ext4 /dev/md0 rw\n36 25 0:31 / {0} rw - ext4 /dev/md0 rw\n",
-            pool.display(),
-        );
-        assert_eq!(
-            find_mountpoint_in(&mountinfo, &pool, 36).unwrap().mount_id,
-            Some(36),
-        );
-        assert_eq!(
-            find_mountpoint_in(&mountinfo, &pool, 35).unwrap().mount_id,
-            Some(35)
-        );
-        assert!(find_mountpoint_in(&mountinfo, &pool, 37).is_none());
-    }
-
-    #[test]
     fn production_requires_the_pool_directory_to_be_a_mountpoint() {
         let directory = tempfile::tempdir().unwrap();
         let pool = directory.path().join("pool-a");
         std::fs::create_dir(&pool).unwrap();
-        let error = find_mountpoint(&pool, true).unwrap_err();
+        let error = Library::resolve(directory.path(), "pool-a", Path::new("."), true)
+            .expect_err("unmounted development pool must be rejected in production mode");
         assert_eq!(error.code, ErrorCode::PhotosStorageUnavailable);
         assert!(error.retryable);
-    }
-
-    #[test]
-    fn accepts_only_single_component_storage_pool_ids() {
-        assert!(validate_storage_pool_id("pool-a").is_ok());
-        assert!(validate_storage_pool_id("../pool-a").is_err());
-        assert!(validate_storage_pool_id("nested/pool-a").is_err());
-        assert!(validate_storage_pool_id("").is_err());
     }
 
     #[test]

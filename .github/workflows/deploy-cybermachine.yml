@@ -802,6 +802,7 @@ jobs:
           runtime_fingerprint() {
             for unit in \
               cyberos-api.service \
+              cyberos-status-screen.service \
               cyberos-monitor.service \
               cyberos-alerter.service \
               cyberos-worker@1.service \
@@ -867,6 +868,7 @@ jobs:
 
           for unit in \
             cyberos-api.service \
+            cyberos-status-screen.service \
             cyberos-monitor.service \
             cyberos-alerter.service \
             cyberos-worker@1.service \
@@ -897,6 +899,7 @@ jobs:
           sleep 30
           for unit in \
             cyberos-api.service \
+            cyberos-status-screen.service \
             cyberos-monitor.service \
             cyberos-alerter.service \
             cyberos-worker@1.service \
@@ -1080,6 +1083,7 @@ jobs:
             /api/system/build-info \
             /api/system/storage \
             /api/system/health \
+            /api/system/status-screen/snapshot \
             /api/indexer/status \
             /api/monitoring/overview \
             /api/settings/shares \
@@ -1092,6 +1096,7 @@ jobs:
           printf '\n===== CyberOS service state =====\n'
           systemctl show \
             cyberos-api.service \
+            cyberos-status-screen.service \
             cyberos-monitor.service \
             cyberos-alerter.service \
             cyberos-worker@1.service \
@@ -1104,6 +1109,7 @@ jobs:
           printf '\n===== CyberOS service status =====\n'
           systemctl status \
             cyberos-api.service \
+            cyberos-status-screen.service \
             cyberos-monitor.service \
             cyberos-alerter.service \
             cyberos-worker@1.service \
@@ -1116,6 +1122,7 @@ jobs:
           printf '\n===== CyberOS service journal =====\n'
           journalctl \
             -u cyberos-api.service \
+            -u cyberos-status-screen.service \
             -u cyberos-monitor.service \
             -u cyberos-alerter.service \
             -u cyberos-worker@1.service \

@@ -97,6 +97,13 @@ use-bluetooth-transfers.test.ts: use-bluetooth-transfers 的行为回归。
 use-bluetooth-transfers.ts: 提供 useBluetoothTransfers, parseBluetoothTransfersEvent。
 use-system-bluetooth-status.ts: 提供 useSystemBluetoothStatus。
 use-system-wifi-status.ts: 提供 useSystemWifiStatus。
+use-vod-player-polling.test.ts: 播放器轮询间隔策略的行为回归。
+use-vod-player-polling.ts: 工作区可见时的播放器状态轮询和轮询间隔策略。
+use-agent-session-runtime.ts: 聊天会话、Transcript、Agent job、消息投递与 SSE 运行时。
+use-workspace-file-browser.ts: 工作区文件池、路径导航、列表读取和搜索状态。
+use-workspace-file-operations.test.ts: 文件重命名路径映射的操作领域回归。
+use-workspace-file-operations.ts: 文件重命名、删除、传输、批处理、解压和建目录编排。
+use-workspace-file-preview.ts: 工作区文件元数据、文本预览和预览大小限制的加载边界。
 video-api.ts: 提供 mediaRequest, getVideoHome, getVideoFilterOptions, getVideoDetail。
 video-progress.test.ts: video-progress 的行为回归。
 video-progress.ts: 提供 VIDEO_PROGRESS_STORAGE_PREFIX, VideoProgressIdentity, StoredVideoProgress, videoProgressStorageKey。

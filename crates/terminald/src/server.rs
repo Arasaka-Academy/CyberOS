@@ -5,6 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::BytesMut;
+use cyberos_ipc::{decode_frame, encode_frame};
 use nix::unistd::{Gid, Uid, chown};
 use serde::Serialize;
 use tokio::fs;
@@ -560,7 +562,7 @@ async fn send_exit(
 
 #[derive(Default)]
 struct FrameReader {
-    buffer: Vec<u8>,
+    buffer: BytesMut,
 }
 
 impl FrameReader {
@@ -569,23 +571,21 @@ impl FrameReader {
         stream: &mut UnixStream,
     ) -> Result<Option<Vec<u8>>, TerminalError> {
         loop {
-            if let Some(newline) = self.buffer.iter().position(|byte| *byte == b'\n') {
-                let mut frame = self.buffer.drain(..=newline).collect::<Vec<_>>();
-                frame.pop();
-                if frame.last() == Some(&b'\r') {
-                    frame.pop();
+            match decode_frame(&mut self.buffer, MAX_FRAME_BYTES) {
+                Ok(Some(frame)) => return Ok(Some(frame)),
+                Ok(None) => {}
+                Err(error) if error.to_string().contains("exceeds configured limit") => {
+                    return Err(TerminalError::new(
+                        413,
+                        ErrorCode::OutputTooLarge,
+                        "Terminal frame is too large",
+                    ));
                 }
-                if frame.is_empty() || frame.len() > MAX_FRAME_BYTES {
-                    return Err(TerminalError::protocol("Invalid Terminal JSONL frame size"));
+                Err(error) => {
+                    return Err(TerminalError::protocol(format!(
+                        "Invalid Terminal JSONL frame: {error}"
+                    )));
                 }
-                return Ok(Some(frame));
-            }
-            if self.buffer.len() > MAX_FRAME_BYTES {
-                return Err(TerminalError::new(
-                    413,
-                    ErrorCode::OutputTooLarge,
-                    "Terminal frame is too large",
-                ));
             }
             let mut chunk = [0_u8; 8192];
             let count = stream.read(&mut chunk).await?;
@@ -603,17 +603,17 @@ impl FrameReader {
 }
 
 async fn write_json<T: Serialize>(stream: &mut UnixStream, value: &T) -> Result<(), TerminalError> {
-    let mut payload = serde_json::to_vec(value).map_err(|_| {
-        TerminalError::new(500, ErrorCode::Internal, "Could not encode Terminal frame")
+    let payload = encode_frame(value, MAX_FRAME_BYTES).map_err(|error| {
+        if error.to_string().contains("exceeds configured limit") {
+            TerminalError::new(
+                500,
+                ErrorCode::Internal,
+                "Encoded Terminal frame is too large",
+            )
+        } else {
+            TerminalError::new(500, ErrorCode::Internal, "Could not encode Terminal frame")
+        }
     })?;
-    if payload.len() > MAX_FRAME_BYTES {
-        return Err(TerminalError::new(
-            500,
-            ErrorCode::Internal,
-            "Encoded Terminal frame is too large",
-        ));
-    }
-    payload.push(b'\n');
     timeout(WRITE_TIMEOUT, stream.write_all(&payload))
         .await
         .map_err(|_| TerminalError::timeout("Terminal socket write timed out"))??;

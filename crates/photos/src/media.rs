@@ -260,7 +260,7 @@ pub async fn process_media_reusing(
         &metadata.raw_metadata,
         &["EXIF:Orientation", "IFD0:Orientation"],
     )
-    .map(|value| value as i32);
+    .and_then(|value| i32::try_from(value as i64).ok());
     if matches!(orientation, Some(5..=8)) {
         std::mem::swap(&mut width, &mut height);
     }
@@ -930,7 +930,14 @@ fn normalize_metadata(
     let duration_ms = probe
         .and_then(|value| value.pointer("/format/duration"))
         .and_then(number_value)
-        .map(|value| (value * 1000.0).max(0.0) as u64);
+        .and_then(|value| {
+            let milliseconds = (value * 1000.0).max(0.0);
+            if milliseconds.is_finite() && milliseconds <= u64::MAX as f64 {
+                Some(milliseconds as u64)
+            } else {
+                None
+            }
+        });
     MetadataRecord {
         schema_version: METADATA_SCHEMA_VERSION,
         status: if warnings.is_empty() {
@@ -1295,7 +1302,22 @@ fn dimensions(
             stream.get("height").and_then(Value::as_u64),
         )
     {
-        return Ok((width as u32, height as u32));
+        return Ok((
+            u32::try_from(width).map_err(|_| {
+                PhotosError::new(
+                    ErrorCode::CorruptMedia,
+                    "Media width exceeds supported range",
+                    false,
+                )
+            })?,
+            u32::try_from(height).map_err(|_| {
+                PhotosError::new(
+                    ErrorCode::CorruptMedia,
+                    "Media height exceeds supported range",
+                    false,
+                )
+            })?,
+        ));
     }
     let width = metadata_number(
         groups,
@@ -1317,6 +1339,17 @@ fn dimensions(
     );
     match (width, height) {
         (Some(width), Some(height)) if width > 0.0 && height > 0.0 => {
+            if !width.is_finite()
+                || !height.is_finite()
+                || width > f64::from(u32::MAX)
+                || height > f64::from(u32::MAX)
+            {
+                return Err(PhotosError::new(
+                    ErrorCode::CorruptMedia,
+                    "Media dimensions exceed supported range",
+                    false,
+                ));
+            }
             Ok((width as u32, height as u32))
         }
         _ => Err(PhotosError::new(

@@ -65,9 +65,9 @@ impl Db {
             ).map_err(DownloadError::database)?;
             let rows = statement.query_map([task_id], |row| {
                 Ok(Segment {
-                    start: row.get::<_, i64>(0)? as u64,
-                    end: row.get::<_, i64>(1)? as u64,
-                    next: row.get::<_, i64>(2)? as u64,
+                    start: cyberos_sqlite::i64_to_u64_sql(row.get(0)?, 0)?,
+                    end: cyberos_sqlite::i64_to_u64_sql(row.get(1)?, 1)?,
+                    next: cyberos_sqlite::i64_to_u64_sql(row.get(2)?, 2)?,
                 })
             }).map_err(DownloadError::database)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(DownloadError::database)

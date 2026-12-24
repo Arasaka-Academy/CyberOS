@@ -11,6 +11,7 @@
 @import "./settings/overview.css";
 @import "./settings/policies.css";
 @import "./settings/resources.css";
+@import "./settings/status-screen.css";
 @import "./settings/resource-dialogs.css";
 @import "./settings/devices.css";
 @import "./settings/bluetooth.css";

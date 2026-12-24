@@ -42,7 +42,10 @@ import {
   saveSystemProfileSettings,
   defaultBackupSettings,
   defaultMonitoringSettings,
-  defaultSystemProfileSettings
+  defaultSystemProfileSettings,
+  defaultStatusScreenSettings,
+  getStatusScreenSettings,
+  saveStatusScreenSettings
 } from "@cyberos/db";
 import type {
   AgentCapabilityId,
@@ -56,6 +59,7 @@ import type {
   ModelProviderName,
   SystemProfileSettingsRecord,
   SystemProxySettingsRecord,
+  StatusScreenSettingsRecord,
 } from "@cyberos/shared";
 import type { ApiRouteContext } from "../context.js";
 import {
@@ -134,6 +138,31 @@ export function registerSettingsRoutes(server: FastifyInstance, { config, db, sy
       reply.status(409).send({ error: settingError(error), state: "attention" });
     }
   });
+
+  server.get("/api/settings/status-screen", async (_request, reply) => {
+    try {
+      reply.send({ settings: getStatusScreenSettings(db) ?? defaultStatusScreenSettings() });
+    } catch (error) {
+      reply.status(409).send({ error: settingError(error), state: "attention" });
+    }
+  });
+
+  server.patch<{ Body: Partial<Omit<StatusScreenSettingsRecord, "updatedAt">> }>(
+    "/api/settings/status-screen",
+    async (request, reply) => {
+      const fields = ["enabled", "bus", "address", "rotation", "brightness", "refreshIntervalMs", "pages"] as const;
+      if (hasUnknownFields(request.body, fields)) {
+        reply.status(400).send({ error: "Status screen settings contain unknown fields" });
+        return;
+      }
+      const existing = readForRepair(() => getStatusScreenSettings(db), defaultStatusScreenSettings);
+      try {
+        reply.send({ settings: saveStatusScreenSettings(db, { ...existing, ...request.body }) });
+      } catch (error) {
+        reply.status(400).send({ error: settingError(error) });
+      }
+    }
+  );
 
   server.patch<{ Body: Partial<Omit<SystemProfileSettingsRecord, "updatedAt">> }>(
     "/api/settings/system-profile",

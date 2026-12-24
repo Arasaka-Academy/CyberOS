@@ -18,7 +18,6 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{MissedTickBehavior, interval, timeout};
-use tracing_subscriber::EnvFilter;
 
 const SCAN_INTERVAL: Duration = Duration::from_secs(1);
 const REPEAT_TICK: Duration = Duration::from_millis(20);
@@ -51,12 +50,10 @@ enum ReaderMessage {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .with_target(false)
-        .init();
+    if let Err(error) = cyberos_runtime::init_tracing("info") {
+        eprintln!("could not initialize tracing: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
 
     if env::args_os().nth(1).is_some() {
         tracing::error!("usage: cyberos-tv-gamepad");

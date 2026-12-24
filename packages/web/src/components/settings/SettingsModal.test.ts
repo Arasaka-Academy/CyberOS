@@ -38,7 +38,7 @@ describe("SettingsModal", () => {
       { title: "Files & Data", count: 4 },
       { title: "Media & Downloads", count: 5 },
       { title: "AI & Voice", count: 5 },
-      { title: "System & Maintenance", count: 5 }
+      { title: "System & Maintenance", count: 6 }
     ]);
   });
 

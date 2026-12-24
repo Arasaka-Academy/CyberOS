@@ -7,8 +7,9 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+use cyberos_sqlite::ConnectionOptions;
 use nix::unistd::User;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 
 use crate::error::{ErrorCode, VodError};
@@ -252,13 +253,11 @@ impl VodPlayerConfig {
         if !self.database_path.exists() {
             return Ok(None);
         }
-        let connection = Connection::open_with_flags(
-            &self.database_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(|error| {
-            VodError::internal(format!("Failed to read default audio output: {error}"))
-        })?;
+        let connection =
+            cyberos_sqlite::open_with_options(&self.database_path, ConnectionOptions::read_only())
+                .map_err(|error| {
+                    VodError::internal(format!("Failed to read default audio output: {error}"))
+                })?;
         let value = connection
             .query_row(
                 "SELECT value_json FROM system_settings WHERE key = 'bluetooth_settings'",
@@ -285,11 +284,8 @@ fn load_tv_settings(path: &Path) -> Result<StoredTvSettings, VodError> {
     if !path.exists() {
         return Ok(StoredTvSettings::default());
     }
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|error| VodError::internal(format!("Failed to read TV settings: {error}")))?;
+    let connection = cyberos_sqlite::open_with_options(path, ConnectionOptions::read_only())
+        .map_err(|error| VodError::internal(format!("Failed to read TV settings: {error}")))?;
     let value = connection
         .query_row(
             "SELECT value_json FROM system_settings WHERE key = 'tv_settings'",

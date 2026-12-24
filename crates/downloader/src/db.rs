@@ -163,11 +163,21 @@ impl Default for DownloadSettings {
 
 impl DownloadSettings {
     fn validate(self) -> DbResult<Self> {
-        validate_range("concurrency", self.concurrency as u64, 1, 10)?;
-        validate_range("btConcurrency", self.bt_concurrency as u64, 1, 10)?;
+        validate_range(
+            "concurrency",
+            u64::try_from(self.concurrency).map_err(DownloadError::database)?,
+            1,
+            10,
+        )?;
+        validate_range(
+            "btConcurrency",
+            u64::try_from(self.bt_concurrency).map_err(DownloadError::database)?,
+            1,
+            10,
+        )?;
         validate_range(
             "parallelRequestsPerTask",
-            self.parallel_requests_per_task as u64,
+            u64::try_from(self.parallel_requests_per_task).map_err(DownloadError::database)?,
             1,
             8,
         )?;
@@ -264,16 +274,7 @@ impl Db {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(DownloadError::storage)?;
         }
-        let connection = Connection::open(path).map_err(DownloadError::database)?;
-        connection
-            .pragma_update(None, "journal_mode", "WAL")
-            .map_err(DownloadError::database)?;
-        connection
-            .pragma_update(None, "foreign_keys", "ON")
-            .map_err(DownloadError::database)?;
-        connection
-            .pragma_update(None, "busy_timeout", 30_000)
-            .map_err(DownloadError::database)?;
+        let connection = cyberos_sqlite::open(path).map_err(DownloadError::database)?;
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(DownloadError::database)?;
@@ -472,13 +473,17 @@ impl Db {
                     |row| row.get(0),
                 )
                 .map_err(DownloadError::database)?;
-            Ok(count.max(0) as usize)
+            usize::try_from(count).map_err(|_| {
+                DownloadError::database("download count is outside usize range")
+            })
         })
         .await
     }
 
     pub async fn claim(&self, worker_id: &str, lease: Duration) -> DbResult<Option<Task>> {
-        let limit = self.settings().await?.concurrency as i64;
+        let limit = i64::try_from(self.settings().await?.concurrency).map_err(|_| {
+            DownloadError::database("download concurrency is outside SQLite integer range")
+        })?;
         let worker_id = worker_id.to_owned();
         self.call(move |connection| {
             let now = now_iso();
@@ -611,11 +616,11 @@ fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         target_path: row.get(5)?,
         partial_path: row.get(6)?,
         status: row.get(7)?,
-        received_bytes: row.get::<_, i64>(8)?.max(0) as u64,
-        total_bytes: row
-            .get::<_, Option<i64>>(9)?
-            .map(|value| value.max(0) as u64),
-        speed_bytes_per_second: row.get::<_, i64>(10)?.max(0) as u64,
+        received_bytes: cyberos_sqlite::i64_to_u64_sql(row.get(8)?, 8)?,
+        total_bytes: row.get::<_, Option<i64>>(9)?.map_or(Ok(None), |value| {
+            cyberos_sqlite::i64_to_u64_sql(value, 9).map(Some)
+        })?,
+        speed_bytes_per_second: cyberos_sqlite::i64_to_u64_sql(row.get(10)?, 10)?,
         etag: row.get(11)?,
         last_modified: row.get(12)?,
         worker_id: row.get(13)?,
@@ -624,21 +629,21 @@ fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
         download_mode: row.get(16)?,
         expected_sha256: row.get(17)?,
         actual_sha256: row.get(18)?,
-        retry_count: row.get::<_, i64>(19)?.max(0) as u32,
+        retry_count: cyberos_sqlite::i64_to_u32_sql(row.get(19)?, 19)?,
         next_retry_at: row.get(20)?,
         control_requested: row.get(21)?,
-        segment_count: row.get::<_, i64>(22)?.max(0) as u32,
+        segment_count: cyberos_sqlite::i64_to_u32_sql(row.get(22)?, 22)?,
         source_kind: row.get(23)?,
         torrent_info_hash: row.get(24)?,
         torrent_name: row.get(25)?,
         torrent_metainfo: row.get(26)?,
-        selected_file_count: row.get::<_, i64>(27)?.max(0) as u32,
+        selected_file_count: cyberos_sqlite::i64_to_u32_sql(row.get(27)?, 27)?,
         selected_file_indices: Vec::new(),
-        uploaded_bytes: row.get::<_, i64>(28)?.max(0) as u64,
-        upload_speed_bytes_per_second: row.get::<_, i64>(29)?.max(0) as u64,
-        peer_count: row.get::<_, i64>(30)?.max(0) as u32,
+        uploaded_bytes: cyberos_sqlite::i64_to_u64_sql(row.get(28)?, 28)?,
+        upload_speed_bytes_per_second: cyberos_sqlite::i64_to_u64_sql(row.get(29)?, 29)?,
+        peer_count: cyberos_sqlite::i64_to_u32_sql(row.get(30)?, 30)?,
         seed_ratio_limit: row.get(31)?,
-        seed_time_limit_seconds: row.get::<_, i64>(32)?.max(0) as u64,
+        seed_time_limit_seconds: cyberos_sqlite::i64_to_u64_sql(row.get(32)?, 32)?,
         content_completed_at: row.get(33)?,
         seed_started_at: row.get(34)?,
         engine_torrent_id: row.get(35)?,

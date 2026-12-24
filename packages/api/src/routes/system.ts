@@ -41,6 +41,7 @@ import {
   safeSystemPowerMessage
 } from "../lib/power-management.js";
 import { collectSystemNetwork, collectSystemNetworkTraffic, collectSystemStorage } from "../lib/system-management.js";
+import { collectStatusScreenSnapshot } from "../lib/status-screen.js";
 
 const MAX_WIFI_BODY_BYTES = 64 * 1024;
 const MAX_POWER_BODY_BYTES = 1024;
@@ -197,6 +198,10 @@ export function registerSystemRoutes(server: FastifyInstance, { buildInfo, confi
 
   server.get("/api/system/storage", async () => ({
     storage: await collectSystemStorage(systemDependencies)
+  }));
+
+  server.get("/api/system/status-screen/snapshot", async () => ({
+    snapshot: await collectStatusScreenSnapshot(systemDependencies)
   }));
 
   server.post<{ Body: { action?: SystemPowerAction; confirmed?: boolean } }>(
