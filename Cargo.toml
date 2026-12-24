@@ -46,8 +46,8 @@ unicode-normalization = "0.1.25"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 cyberos-monitoring-contracts = { path = "crates/monitoring-contracts" }
 cyberos-storage = { path = "crates/storage" }
-cyberos-runtime = { path = "crates/cyberos-runtime" }
-cyberos-ipc = { path = "crates/cyberos-ipc" }
+cyberos-runtime = { path = "crates/runtime" }
+cyberos-ipc = { path = "crates/ipc" }
 cyberos-sqlite = { path = "crates/sqlite" }
 sd-notify = "0.5.0"
 futures-util = "0.3.31"
