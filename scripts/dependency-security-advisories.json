@@ -1,5 +1,215 @@
 [
   {
+    "alert": 173,
+    "ghsa": "GHSA-rfgr-cjwv-66j6",
+    "package": "semver",
+    "manifest": "package-lock.json",
+    "severity": "medium",
+    "summary": "node-semver has Regular Expression Denial of Service (ReDoS) in range parsing",
+    "minimumVersion": "7.8.6",
+    "major": 7
+  },
+  {
+    "alert": 172,
+    "ghsa": "GHSA-ghv9-86vm-4v8m",
+    "package": "cross-spawn",
+    "manifest": "package-lock.json",
+    "severity": "critical",
+    "summary": "cross-spawn: Command injection on Windows when spawning batch files",
+    "minimumVersion": "7.1.0"
+  },
+  {
+    "alert": 170,
+    "ghsa": "GHSA-42h4-gpjh-8xhf",
+    "package": "domutils",
+    "manifest": "docs/package-lock.json",
+    "severity": "high",
+    "summary": "domutils: Many nodes from deeply nested or wide documents cause excessive CPU use in removeSubsets()",
+    "minimumVersion": "4.1.0"
+  },
+  {
+    "alert": 167,
+    "ghsa": "GHSA-pvqx-4ghw-x6gp",
+    "package": "domutils",
+    "manifest": "docs/package-lock.json",
+    "severity": "medium",
+    "summary": "domutils: Comparing the positions of deeply nested nodes takes quadratic time",
+    "minimumVersion": "4.1.0"
+  },
+  {
+    "alert": 165,
+    "ghsa": "GHSA-qx47-vpjg-465w",
+    "package": "domutils",
+    "manifest": "docs/package-lock.json",
+    "severity": "medium",
+    "summary": "domutils: Deeply nested documents make find() and findAll() take quadratic time",
+    "minimumVersion": "4.1.0"
+  },
+  {
+    "alert": 164,
+    "ghsa": "GHSA-67xj-gfww-g738",
+    "package": "postcss-selector-parser",
+    "manifest": "docs/package-lock.json",
+    "severity": "medium",
+    "summary": "postcss-selector-parser: Quadratic complexity in selector parsing allows CPU exhaustion",
+    "minimumVersion": "7.1.8"
+  },
+  {
+    "alert": 162,
+    "ghsa": "GHSA-fchq-xxfc-3c5m",
+    "package": "hono",
+    "manifest": "package-lock.json",
+    "severity": "low",
+    "summary": "Hono: AWS Lambda adapters put the `Host` header into the request URL without a check, leading to path confusion behind an Application Load Balancer",
+    "minimumVersion": "4.13.26"
+  },
+  {
+    "alert": 161,
+    "ghsa": "GHSA-mc5p-3gj7-h877",
+    "package": "es-toolkit",
+    "manifest": "package-lock.json",
+    "severity": "high",
+    "summary": "es-toolkit `compat` `template` compiles attacker-controlled options into executable source (three injection sites)",
+    "minimumVersion": "1.53.1"
+  },
+  {
+    "alert": 160,
+    "ghsa": "GHSA-mc5p-3gj7-h877",
+    "package": "es-toolkit",
+    "manifest": "docs/package-lock.json",
+    "severity": "high",
+    "summary": "es-toolkit `compat` `template` compiles attacker-controlled options into executable source (three injection sites)",
+    "minimumVersion": "1.53.1"
+  },
+  {
+    "alert": 159,
+    "ghsa": "GHSA-rfgr-cjwv-66j6",
+    "package": "semver",
+    "manifest": "package-lock.json",
+    "severity": "medium",
+    "summary": "node-semver has Regular Expression Denial of Service (ReDoS) in range parsing",
+    "minimumVersion": "6.3.2",
+    "major": 6
+  },
+  {
+    "alert": 158,
+    "ghsa": "GHSA-2m3w-6mh6-8j3w",
+    "package": "papaparse",
+    "manifest": "package-lock.json",
+    "severity": "high",
+    "summary": "PapaParse: quadratic-time quoted CSV parsing causes denial of service",
+    "minimumVersion": "5.7.1"
+  },
+  {
+    "alert": 157,
+    "ghsa": "GHSA-c6wh-w8c3-cv3g",
+    "package": "glob",
+    "manifest": "package-lock.json",
+    "severity": "medium",
+    "summary": "Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces",
+    "minimumVersion": "14.0.6"
+  },
+  {
+    "alert": 156,
+    "ghsa": "GHSA-p4f5-76q4-ffq7",
+    "package": "vite",
+    "manifest": "package-lock.json",
+    "severity": "critical",
+    "summary": "Vite: Network-exposed development server permits remote code execution",
+    "minimumVersion": "7.3.8"
+  },
+  {
+    "alert": 154,
+    "ghsa": "GHSA-4x64-245j-54h4",
+    "package": "css-what",
+    "manifest": "docs/package-lock.json",
+    "severity": "medium",
+    "summary": "css-what accepts and re-emits raw CSS structural delimiters in selectors (scope-escape / CSS injection in consumers)",
+    "minimumVersion": "8.1.0"
+  },
+  {
+    "alert": 152,
+    "ghsa": "GHSA-w3gc-668g-rf8f",
+    "package": "cross-spawn",
+    "manifest": "package-lock.json",
+    "severity": "high",
+    "summary": "cross-spawn: Command injection on Windows when the command is not a plain program name or path",
+    "minimumVersion": "7.1.1"
+  },
+  {
+    "alert": 151,
+    "ghsa": "GHSA-c859-jr93-m5j4",
+    "package": "minimatch",
+    "manifest": "package-lock.json",
+    "severity": "medium",
+    "summary": "minimatch: minimatch.escape() output matches more or less than the literal input",
+    "minimumVersion": "11.0.8",
+    "unaffectedMajors": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ]
+  },
+  {
+    "alert": 150,
+    "ghsa": "GHSA-m6qr-m48x-3xhh",
+    "package": "cross-spawn",
+    "manifest": "package-lock.json",
+    "severity": "high",
+    "summary": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+    "minimumVersion": "7.1.0"
+  },
+  {
+    "alert": 149,
+    "ghsa": "GHSA-37g9-w4hg-h9qr",
+    "package": "ws",
+    "manifest": "package-lock.json",
+    "severity": "high",
+    "summary": "ws: Memory exhaustion DoS via unbounded automatic pong responses",
+    "minimumVersion": "8.23.0"
+  },
+  {
+    "alert": 148,
+    "ghsa": "GHSA-hrxw-jjj6-2g2j",
+    "package": "dompurify",
+    "manifest": "docs/package-lock.json",
+    "severity": "high",
+    "summary": "DOMPurify SAFE_FOR_TEMPLATES bypass: nested <form> makes a template expression reassemble when sanitized output is reparsed",
+    "minimumVersion": "3.5.0"
+  },
+  {
+    "alert": 147,
+    "ghsa": "GHSA-qm7q-q8h9-jg8q",
+    "package": "dompurify",
+    "manifest": "docs/package-lock.json",
+    "severity": "medium",
+    "summary": "DOMPurify: SAFE_FOR_TEMPLATES bypass: template expressions reassemble when sanitized output is reparsed (nested <form> and orphaned end tags)",
+    "minimumVersion": "3.4.18"
+  },
+  {
+    "alert": 146,
+    "ghsa": "GHSA-cf2h-pxjq-68xw",
+    "package": "minimatch",
+    "manifest": "package-lock.json",
+    "severity": "high",
+    "summary": "minimatch: Quadratic compile time for long wildcard patterns (regression in 11.0.0 `mergeRows`)",
+    "minimumVersion": "11.0.7",
+    "major": 11
+  },
+  {
+    "alert": 145,
+    "ghsa": "GHSA-qxr8-q827-836c",
+    "package": "glob",
+    "manifest": "package-lock.json",
+    "severity": "medium",
+    "summary": "Glob : `ignore` patterns lack the braceExpandMax limit applied to `pattern`",
+    "minimumVersion": "14.0.6"
+  },
+  {
     "alert": 142,
     "ghsa": "GHSA-mh32-jxcr-mh9f",
     "package": "astro",
