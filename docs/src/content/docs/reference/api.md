@@ -13,6 +13,11 @@ REST 路由按 storage pools、files/search、Photos、sessions/jobs/events、ca
 
 Agent 事件通过 session SSE stream 传递；terminal、Docker console 和 VM console 使用 WebSocket。Agent/MCP mutation 统一走 capability run/approval；第一方 Web mutation 使用页面确认、服务端校验和领域 operation 审计，不创建 capability approval。本页不复制易漂移的完整 JSON schema。
 
+## 存储与文件搜索
+
+- `GET /api/system/storage` 可读取 `/dev/md/<主机名>:<阵列名>` 格式的 RAID 详情。此格式仅用于只读查询。
+- `GET /api/search` 在索引未命中时递归搜索文件名。子目录不可读或条目在遍历期间消失时，搜索继续返回其他可访问的匹配项。直接搜索无权读取的目录仍返回 `403`。其他磁盘读取错误会向调用方报告。
+
 ## Pi Agent、MCP 与 Skills
 
 - `GET/PATCH /api/settings/audio` 管理 CyberAudio 服务地址；PATCH 接受 `cyberAudioBaseUrl: string | null`，读取响应包含 `updatedAt`。仅接受 HTTP/HTTPS 基础地址，不接受 URL 凭据、查询参数或片段；空字符串或 `null` 清除配置。首版只保存地址，不发起语音识别、合成或连接检测。

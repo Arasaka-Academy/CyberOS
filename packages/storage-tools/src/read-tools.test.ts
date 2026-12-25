@@ -1,9 +1,14 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StorageWorkspace } from "@cyberos/shared";
 import { listDir, readText, searchFiles } from "./read-tools.js";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, readdir: vi.fn(fs.readdir), lstat: vi.fn(fs.lstat) };
+});
 
 let tempDir: string;
 let rootDir: string;
@@ -24,6 +29,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.resetAllMocks();
   await rm(tempDir, { recursive: true, force: true });
 });
 
@@ -46,5 +52,25 @@ describe("read-only storage tools", () => {
     const matches = await searchFiles(root, { query: "summer" });
 
     expect(matches.map((entry) => entry.path)).toContain("photos/summer.txt");
+  });
+
+  it.each(["EACCES", "EPERM", "ENOENT", "ENOTDIR"])("skips a child directory on %s but preserves explicit path errors", async (code) => {
+    const error = Object.assign(new Error("unavailable"), { code });
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(readdir).mockImplementationOnce(fs.readdir).mockRejectedValueOnce(error);
+    const matches = await searchFiles(root, { query: ".txt" });
+    expect(matches.map((entry) => entry.path)).toContain("notes.txt");
+    expect(matches.map((entry) => entry.path)).not.toContain("photos/summer.txt");
+
+    vi.mocked(readdir).mockRejectedValueOnce(error);
+    await expect(searchFiles(root, { query: "summer", path: "photos" })).rejects.toBe(error);
+  });
+
+  it("skips a vanished entry but propagates unexpected filesystem errors", async () => {
+    vi.mocked(lstat).mockRejectedValueOnce(Object.assign(new Error("gone"), { code: "ENOENT" }));
+    await expect(searchFiles(root, { path: "photos", query: "summer" })).resolves.toEqual([]);
+    const error = Object.assign(new Error("disk error"), { code: "EIO" });
+    vi.mocked(lstat).mockRejectedValueOnce(error);
+    await expect(searchFiles(root, { query: "summer" })).rejects.toBe(error);
   });
 });

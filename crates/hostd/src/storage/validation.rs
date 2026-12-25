@@ -19,7 +19,7 @@ pub(super) fn validate_command(request: &StorageCommand) -> Result<(), HostdErro
             request.args == ["--detail", "--scan"]
                 || (request.args.len() == 2
                     && request.args[0] == "--detail"
-                    && is_mdadm_path(&request.args[1]))
+                    && is_mdadm_detail_path(&request.args[1]))
         }
         "smartctl" => {
             request.args == ["--scan-open", "--json"]
@@ -134,12 +134,23 @@ fn is_device_path(value: &str) -> bool {
         .is_some_and(|name| !name.is_empty() && !name.contains('/') && safe_device_name(name))
 }
 
+fn is_mdadm_detail_path(value: &str) -> bool {
+    // mdadm --detail --scan may qualify a foreign array with its original host.
+    is_mdadm_path(value)
+        || value
+            .strip_prefix("/dev/md/")
+            .and_then(|name| name.split_once(':'))
+            .is_some_and(|(host, array)| valid_md_name(host) && valid_md_name(array))
+}
+
+fn valid_md_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && safe_device_name(name)
+}
+
 fn is_mdadm_path(value: &str) -> bool {
     value.strip_prefix("/dev/md").is_some_and(|suffix| {
         (!suffix.is_empty() && suffix.chars().all(|character| character.is_ascii_digit()))
-            || suffix.strip_prefix('/').is_some_and(|name| {
-                !name.is_empty() && !name.contains('/') && safe_device_name(name)
-            })
+            || suffix.strip_prefix('/').is_some_and(valid_md_name)
     })
 }
 

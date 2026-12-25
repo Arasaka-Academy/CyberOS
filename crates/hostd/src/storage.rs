@@ -527,6 +527,49 @@ mod tests {
     }
 
     #[test]
+    fn accepts_host_qualified_arrays_only_for_mdadm_detail() {
+        let detail = |path: &str| {
+            validate_command(&StorageCommand {
+                command: "mdadm".into(),
+                args: vec!["--detail".into(), path.into()],
+            })
+        };
+        for path in [
+            "/dev/md127",
+            "/dev/md/Scorpius:pool1",
+            "/dev/md/nas.local:0",
+        ] {
+            assert!(detail(path).is_ok(), "{path}");
+        }
+        for path in [
+            "/dev/md/:pool1",
+            "/dev/md/nas:",
+            "/dev/md/nas:pool:1",
+            "/dev/md/nas:../pool1",
+            "/dev/md/nas:..",
+            "/dev/md/nas:pool 1",
+            "/dev/md127:pool1",
+        ] {
+            assert!(detail(path).is_err(), "{path}");
+        }
+        assert!(
+            validate_command(&StorageCommand {
+                command: "smartctl".into(),
+                args: vec!["--all".into(), "--json".into(), "/dev/nas:pool1".into()],
+            })
+            .is_err()
+        );
+        let delete = StorageOperation::DeletePool {
+            name: "pool1".into(),
+            md_device: "/dev/md/Scorpius:pool1".into(),
+            devices: vec!["/dev/sda".into()],
+            mountpoint: "/cyberos/data/pool1".into(),
+            risk: "high".into(),
+        };
+        assert!(validate_operation(&delete).is_err());
+    }
+
+    #[test]
     fn validates_raid_disk_counts_and_paths() {
         let invalid = serde_json::from_value::<StorageOperation>(serde_json::json!({
             "action": "create_pool", "name": "data", "raidLevel": "5",

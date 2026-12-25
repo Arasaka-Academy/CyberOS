@@ -121,6 +121,12 @@ export function previewFile(
   return readText(root, requestedPath, maxBytes);
 }
 
+function skipUnavailableChild(error: unknown): undefined {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "EACCES" || code === "EPERM" || code === "ENOENT" || code === "ENOTDIR") return undefined;
+  throw error;
+}
+
 export async function searchFiles(
   root: StorageWorkspace,
   input: { query: string; path?: string; limit?: number; maxDepth?: number; excludePaths?: readonly string[] }
@@ -143,9 +149,12 @@ export async function searchFiles(
         return;
       }
 
+      const matchesName = entry.name.toLocaleLowerCase().includes(query);
+      if (!matchesName && !entry.isDirectory()) continue;
       const absoluteEntryPath = path.join(currentPath, entry.name);
       if (isManagedIscsiPath(absoluteEntryPath) || excludedPaths.some((excluded) => isPathInside(excluded, absoluteEntryPath))) continue;
-      const entryStat = await lstat(absoluteEntryPath);
+      const entryStat = await lstat(absoluteEntryPath).catch(skipUnavailableChild);
+      if (!entryStat) continue;
       const safeEntry = await isEntrySafe(safe.rootRealPath, absoluteEntryPath);
       const relativePath = path.relative(safe.rootRealPath, absoluteEntryPath) || ".";
       const kind = entry.isDirectory()
@@ -156,7 +165,7 @@ export async function searchFiles(
             ? "symlink"
             : "other";
 
-      if (entry.name.toLocaleLowerCase().includes(query)) {
+      if (matchesName) {
         matches.push({
           name: entry.name,
           path: relativePath,
@@ -168,7 +177,8 @@ export async function searchFiles(
       }
 
       if (entry.isDirectory() && safeEntry) {
-        await walk(absoluteEntryPath, depth + 1);
+        // Only tolerate inaccessible descendants. Opening the requested directory must still fail.
+        await walk(absoluteEntryPath, depth + 1).catch(skipUnavailableChild);
       }
     }
   }
