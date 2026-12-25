@@ -1,3 +1,4 @@
+import { toErrorMessage } from "../../lib/format.js";
 import { Button as UiButton, DialogActions, DialogHeader, Field, Textarea } from "@cyberos/ui";
 import { ModalPortal } from "../common/ModalPortal.js";
 import { useEffect, useMemo, useState } from "react";
@@ -64,7 +65,7 @@ export function DockerDaemonSettingsDialog({
         setContent(next.content);
       })
       .catch((nextError: unknown) => {
-        if (active) setError(errorMessage(nextError));
+        if (active) setError(toErrorMessage(nextError));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -111,10 +112,10 @@ export function DockerDaemonSettingsDialog({
             )
           );
         } else {
-          setError(errorMessage(nextError));
+          setError(toErrorMessage(nextError));
         }
       } else {
-        setError(errorMessage(nextError));
+        setError(toErrorMessage(nextError));
       }
       setPhase("edit");
     } finally {
@@ -256,8 +257,4 @@ export function DockerDaemonSettingsDialog({
       </section>
     </ModalPortal>
   );
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

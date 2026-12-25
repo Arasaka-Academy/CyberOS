@@ -4,6 +4,7 @@
  * [POS]: 下载面板的数据边界；缓存保留历史，窗口快照校准可见任务。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { onPageResume } from "../../lib/page-resume.js";
 import { useEffect, useRef, useState } from "react";
 import type { DownloadFilter, DownloadObservation, DownloadSummary, DownloadTaskKey, DownloadTaskPage, DownloadWindowSnapshot } from "@cyberos/shared";
 import { actOnDownloadObserved, deleteDownloadObserved, DownloadRequestError, getDownloadPage, type DownloadTask, type DownloadWorkerHealth } from "../../api.js";
@@ -115,13 +116,10 @@ export function useDownloadTasks(filter: DownloadFilter, onError: (message: stri
     gapsRef.current = []; gapRequests.current.reset(); setGaps([]);
     setTasks([]); setSummary(emptySummary); setNextCursor(null); setLoading(true); setLoadingMore(false); setWindowKey("");
     void readPage("initial");
-    const sync = () => { if (document.visibilityState === "visible") refreshRef.current(); };
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("online", sync);
+    const unsubscribe = onPageResume(() => refreshRef.current());
     return () => {
       generation.current += 1;
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("online", sync);
+      unsubscribe();
     };
   }, [filter]);
 

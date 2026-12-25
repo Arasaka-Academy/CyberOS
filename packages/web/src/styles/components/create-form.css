@@ -237,10 +237,7 @@
   font-weight: 400;
 }
 
-.create-form-field input {
-  width: 100%;
-}
-
+.create-form-field input,
 .create-form-field .custom-select {
   width: 100%;
 }

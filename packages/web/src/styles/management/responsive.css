@@ -26,10 +26,7 @@
   }
 }@media (max-width: 1180px) {
 
-  .management-body {
-    grid-template-columns: 1fr;
-  }
-
+  .management-body,
   .management-lower-grid {
     grid-template-columns: 1fr;
   }

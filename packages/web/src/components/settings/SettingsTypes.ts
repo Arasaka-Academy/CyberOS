@@ -1,76 +1,45 @@
-import type { FormEvent } from "react";
-import type { BuildInfo, DockerSettings, VmSettings, DownloadSettings, IndexerOverview, IndexerSettings, NetworkSummary, StoragePool, ModelProviderSettings, PhotoLibrarySettings, PhotoLibraryStatus, PhotoProcessingSettings, SystemInfo, SystemPowerAction, WifiStatus, BluetoothStatus, StatusScreenSettings, StatusScreenSnapshot } from "../../api.js";
-import type { DockerSettingsFormState, VmSettingsFormState, ModelProviderFormState, SettingsSectionId, ToolPolicyFormState } from "../../config/settings.js";
-import type { LanguagePreference, SupportedLocale } from "../../i18n/locale.js";
-import type { SettingsResourceKey, SettingsResourceSnapshot } from "./settings-resources.js";
+/**
+ * [INPUT]: 设置运行时、动作、浏览器偏好与应用提供的跨页回调。
+ * [OUTPUT]: 设置外壳与页面注册表的组合接口。
+ * [POS]: 页面使用自己的 Props，只有注册表负责从运行时选择输入。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import type { StoragePool, SystemPowerAction } from "../../api.js";
+import type { SettingsSectionId } from "../../config/settings.js";
+import type { SupportedLocale } from "../../i18n/locale.js";
+import type { useAppPreferences } from "../../lib/use-app-preferences.js";
+import type { useSettingsActions } from "../../lib/use-settings-actions.js";
+import type { useSettingsRuntime } from "../../lib/use-settings-runtime.js";
+import type { SettingsResourceKey, SettingsResourceSnapshot } from "../../lib/settings-resources.js";
 
-export interface SettingsModalProps {
-  activeSection: SettingsSectionId;
-  resourceStates?: SettingsResourceSnapshot;
-  onResourceRetry?: (resource: SettingsResourceKey) => void;
-  onSectionVisible?: (section: SettingsSectionId | null) => void;
+type SettingsPageData = Pick<ReturnType<typeof useSettingsRuntime>,
+  | "systemInfo" | "buildInfo" | "settingsNetwork" | "settingsBluetooth"
+  | "modelSettings" | "modelSettingsForm" | "setModelSettingsForm" | "toolPolicyForm" | "setToolPolicyForm"
+  | "dockerSettingsForm" | "setDockerSettingsForm" | "vmSettingsForm" | "setVmSettingsForm"
+  | "statusScreenSettings" | "setStatusScreenSettings" | "statusScreenSnapshot"
+  | "downloadSettings" | "indexerSettings" | "indexerStatus" | "photoSettings" | "photoStatus" | "photoProcessingSettings"
+>;
+
+export interface SettingsPageContext {
+  data: SettingsPageData;
+  actions: ReturnType<typeof useSettingsActions>;
+  preferences: ReturnType<typeof useAppPreferences>;
+  resourceStates: SettingsResourceSnapshot;
+  onResourceRetry: (resource: SettingsResourceKey) => void;
   activeSessionId: string;
-  form: ModelProviderFormState;
-  dockerForm: DockerSettingsFormState;
-  loading: boolean;
-  saving: boolean;
-  saveError?: string | null;
-  dockerSettings: DockerSettings | null;
-  vmSettings: VmSettings | null;
-  downloadSettings: DownloadSettings | null;
-  indexerSettings: IndexerSettings | null;
-  indexerStatus: IndexerOverview | null;
   storagePools: StoragePool[];
-  photoSettings: PhotoLibrarySettings | null;
-  photoStatus: PhotoLibraryStatus | null;
-  photoProcessingSettings: PhotoProcessingSettings | null;
-  settings: ModelProviderSettings | null;
-  systemInfo: SystemInfo | null;
-  statusScreenSettings?: StatusScreenSettings | null;
-  statusScreenSnapshot?: StatusScreenSnapshot | null;
-  buildInfo: BuildInfo | null;
-  buildInfoError: string | null;
-  toolPolicyForm: ToolPolicyFormState;
-  languagePreference: LanguagePreference;
-  previewFileSizeLimitBytes: number;
-  networkSummary: NetworkSummary | null;
-  bluetoothStatus: BluetoothStatus | null;
-  resolvedLocale: SupportedLocale;
+  locale: SupportedLocale;
+  compact: boolean;
+  saving: boolean;
   onClose: () => void;
-  onOpenVoiceSession?: (sessionId: string) => void;
-  onRequestSystemPower?: (action: SystemPowerAction) => Promise<boolean>;
-  onStatusScreenSettingsChange?: (settings: StatusScreenSettings) => void;
-  onFormChange: (form: ModelProviderFormState) => void;
-  onDockerFormChange: (form: DockerSettingsFormState) => void;
-  vmForm: VmSettingsFormState;
-  onVmFormChange: (form: VmSettingsFormState) => void;
-  onDownloadSettingsChange: (
-    patch: Partial<Omit<DownloadSettings, "updatedAt">>
-  ) => Promise<void>;
-  onIndexerSettingsChange: (
-    patch: Partial<Omit<IndexerSettings, "updatedAt">>
-  ) => Promise<void>;
-  onIndexerReindex: (storagePoolId: string) => Promise<void>;
-  onPhotoLibrarySettingsChange: (input: {
-    storagePoolId: string;
-    path: string;
-  }) => Promise<PhotoLibrarySettings>;
-  onPhotoProcessingSettingsChange: (
-    patch: Partial<Omit<PhotoProcessingSettings, "updatedAt">>
-  ) => Promise<void>;
-  onRequestCreateFolder: (input: {
-    storagePoolId: string;
-    parentPath: string;
-    name: string;
-  }) => Promise<void>;
-  onToolPolicyFormChange: (form: ToolPolicyFormState) => void;
-  onLanguagePreferenceChange: (preference: LanguagePreference) => void;
-  onPreviewFileSizeLimitChange: (bytes: number) => void;
-  onWifiStatus: (status: WifiStatus) => void;
-  onBluetoothStatus: (status: BluetoothStatus) => void;
-  onNetworkRefresh: () => Promise<void>;
-  onNotifySuccess: (message: string) => void;
-  onNotifyError: (message: string) => void;
+  onOpenVoiceSession: (sessionId: string) => void;
+  onRequestSystemPower: (action: SystemPowerAction) => Promise<boolean>;
+  onRequestCreateFolder: (input: { storagePoolId: string; parentPath: string; name: string }) => Promise<void>;
   onSectionChange: (section: SettingsSectionId) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}
+
+export interface SettingsModalProps extends Omit<SettingsPageContext, "compact"> {
+  activeSection: SettingsSectionId;
+  onSectionVisible: (section: SettingsSectionId | null) => void;
+  saveError: string | null;
 }

@@ -257,21 +257,12 @@
 
 .hljs-title,
 .hljs-section,
-.hljs-selector-id {
-  color: var(--cyberos-color-focus-text);
-}
-
+.hljs-selector-id,
 .hljs-type,
-.hljs-class .hljs-title {
-  color: var(--cyberos-color-focus-text);
-}
-
+.hljs-class .hljs-title,
 .hljs-tag,
 .hljs-name,
-.hljs-attribute {
-  color: var(--cyberos-color-focus-text);
-}
-
+.hljs-attribute,
 .hljs-regexp,
 .hljs-link {
   color: var(--cyberos-color-focus-text);
@@ -283,10 +274,7 @@
 }
 
 .hljs-built_in,
-.hljs-builtin-name {
-  color: var(--cyberos-color-focus-text);
-}
-
+.hljs-builtin-name,
 .hljs-meta {
   color: var(--cyberos-color-focus-text);
 }
@@ -431,10 +419,7 @@
   text-align: right;
 }
 
-.vod-player-actions {
-  min-width: 0;
-}
-
+.vod-player-actions,
 .vod-player-tracks {
   min-width: 0;
 }

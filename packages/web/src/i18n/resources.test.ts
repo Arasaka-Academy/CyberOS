@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { en, resources, zhCN } from "./resources.js";
 
 describe("i18n resources", () => {
-  it("keeps simplified Chinese keys in parity with English", () => {
-    expect(flattenKeys(zhCN)).toEqual(flattenKeys(en));
+  it("keeps simplified Chinese keys and interpolation variables in parity with English", () => {
+    expect(translationSignatures(zhCN)).toEqual(translationSignatures(en));
   });
 
   it("translates interpolated action text", async () => {
@@ -41,12 +41,13 @@ describe("i18n resources", () => {
   });
 });
 
-function flattenKeys(value: unknown, prefix = ""): string[] {
+function translationSignatures(value: unknown, prefix = ""): string[] {
   if (!value || typeof value !== "object") {
-    return [prefix];
+    const variables = String(value).match(/\{\{[^}]+\}\}/gu) ?? [];
+    return [[prefix, ...variables.sort()].join(" ")];
   }
 
   return Object.entries(value)
-    .flatMap(([key, nextValue]) => flattenKeys(nextValue, prefix ? `${prefix}.${key}` : key))
+    .flatMap(([key, nextValue]) => translationSignatures(nextValue, prefix ? `${prefix}.${key}` : key))
     .sort();
 }

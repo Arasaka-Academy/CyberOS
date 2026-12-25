@@ -92,7 +92,7 @@
 .music-track .music-track-actions .music-menu-album { display: flex; }
 .music-track-actions { max-width: min(260px, 80cqi); }
 .music-home-history .music-track-grid { grid-template-columns: minmax(0, 1fr); }
-.music-history-tabs .cyberos-button { min-height: 44px; }
+.music-history-tabs .cyberos-button,
 .music-panel .music-back { min-height: 44px; }
 @container (max-width: 620px) {
   .music-media-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

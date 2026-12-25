@@ -288,12 +288,7 @@
   gap: 9px;
 }
 
-.file-skeleton-icon {
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-}
-
+.file-skeleton-icon,
 .file-skeleton-action {
   width: 18px;
   height: 18px;

@@ -193,10 +193,7 @@
   grid-column: 1 / -1;
 }
 
-.download-create-form > .download-form-section:first-child {
-  grid-template-columns: minmax(0, 1fr);
-}
-
+.download-create-form > .download-form-section:first-child,
 .download-create-form > .download-form-section:last-child {
   grid-template-columns: minmax(0, 1fr);
 }

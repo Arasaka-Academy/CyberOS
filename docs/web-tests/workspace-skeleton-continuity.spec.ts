@@ -10,11 +10,11 @@ const panels = [
   { id: "music", module: "MusicLibraryPanel", api: /^\/api\/music\//, skeleton: ".music-library-skeleton", count: 1 },
   { id: "video", module: "VideoLibraryPanel", api: /^\/api\/media\//, skeleton: ".panel-content-skeleton", count: 1 },
   { id: "nvr", module: "NvrPanel", api: /^\/api\/nvr(?:\/|$)/, skeleton: ".panel-content-skeleton", count: 1 },
-  { id: "docker", module: "WorkspaceManagementPanel", api: /^\/api\/docker\/summary$/, skeleton: dashboardSkeleton, count: 11 },
-  { id: "virtualMachines", module: "WorkspaceManagementPanel", api: /^\/api\/vms\/summary$/, skeleton: dashboardSkeleton, count: 6 },
-  { id: "network", module: "WorkspaceManagementPanel", api: /^\/api\/system\/network$/, skeleton: dashboardSkeleton, count: 11 },
-  { id: "storage", module: "WorkspaceManagementPanel", api: /^\/api\/(?:system\/storage|storage\/iscsi)$/, skeleton: dashboardSkeleton, count: 8 },
-  { id: "shares", module: "WorkspaceManagementPanel", api: /^\/api\/(?:settings\/shares|shares\/summary)$/, skeleton: dashboardSkeleton, count: 6 },
+  { id: "docker", module: "DockerManagementPanel", api: /^\/api\/docker\/summary$/, skeleton: dashboardSkeleton, count: 11 },
+  { id: "virtualMachines", module: "VmManagementPanel", api: /^\/api\/vms\/summary$/, skeleton: dashboardSkeleton, count: 6 },
+  { id: "network", module: "SystemNetworkManagementPanel", api: /^\/api\/system\/network$/, skeleton: dashboardSkeleton, count: 11 },
+  { id: "storage", module: "SystemStorageManagementPanel", api: /^\/api\/(?:system\/storage|storage\/iscsi)$/, skeleton: dashboardSkeleton, count: 8 },
+  { id: "shares", module: "ShareManagementPanel", api: /^\/api\/(?:settings\/shares|shares\/summary)$/, skeleton: dashboardSkeleton, count: 6 },
   { id: "monitoring", module: "MonitoringPanel", api: /^\/api\/monitoring\/(?:overview|query)$/, skeleton: dashboardSkeleton, count: 12 }
 ] as const;
 

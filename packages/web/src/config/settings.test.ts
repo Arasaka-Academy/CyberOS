@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖设置分组、表单转换函数和国际化资源。
- * [OUTPUT]: 验证导航顺序与各领域表单默认值。
+ * [OUTPUT]: 验证导航顺序、中英文标题与描述、资源依赖、保存目标与各领域表单默认值。
  * [POS]: 前端设置配置与状态派生的回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -38,10 +38,31 @@ describe("settings helpers", () => {
   it.each([
     { language: "en", labels: ["General", "Network & Connections", "Files & Data", "Media & Downloads", "AI & Voice", "System & Maintenance"] },
     { language: "zh-CN", labels: ["常规", "网络与连接", "文件与数据", "媒体与下载", "AI 与语音", "系统与维护"] }
-  ])("localizes every task-oriented group in $language", async ({ language, labels }) => {
+  ])("localizes all groups and section labels in $language", async ({ language, labels }) => {
     await i18n.changeLanguage(language);
     const groups = [...new Set(SETTINGS_SECTIONS.map((section) => section.group))];
     expect(groups.map((group) => settingsGroupLabel(group, i18n.t.bind(i18n)))).toEqual(labels);
+    for (const { titleKey, descriptionKey } of SETTINGS_SECTIONS) {
+      for (const key of [titleKey, descriptionKey]) {
+        expect(i18n.getResource(language, "translation", key), key).toMatch(/\S/);
+      }
+    }
+  });
+
+  it("keeps save targets explicit and separates blocking reads from background status", () => {
+    expect(SETTINGS_SECTIONS.filter(section => section.save).map(({ id, save }) => [id, save])).toEqual([
+      ["model-providers", "providers"],
+      ["pi-agent", "policy"],
+      ["docker", "docker"],
+      ["virtual-machines", "vm"],
+      ["status-screen", "statusScreenSettings"]
+    ]);
+    const multipleReads = SETTINGS_SECTIONS.filter(section => section.resources.length > 1);
+    expect(multipleReads.map(({ id, required, resources }) => [id, required, resources])).toEqual([
+      ["indexer", ["indexerSettings"], ["indexerSettings", "indexerStatus"]],
+      ["photos", [], ["photoLibrary", "photoProcessing", "photoStatus"]],
+      ["status-screen", ["statusScreenSettings", "statusScreenSnapshot"], ["statusScreenSettings", "statusScreenSnapshot"]]
+    ]);
   });
 
   it("treats saved Docker settings as configured even when disabled", () => {

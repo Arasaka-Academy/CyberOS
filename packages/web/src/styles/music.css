@@ -288,9 +288,7 @@
 .music-field {
   margin-bottom: 12px;
 }
-.music-field input {
-  width: 100%;
-}
+.music-field input,
 .music-field .custom-select {
   width: 100%;
 }

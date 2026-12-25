@@ -1,3 +1,4 @@
+import { toErrorMessage } from "../../lib/format.js";
 import { Button as UiButton, DialogActions, DialogHeader, EmptyState, Field, Input, InputGroup, SectionHeader } from "@cyberos/ui";
 import { CustomSelect } from "../common/CustomSelect.js";
 import { ModalPortal } from "../common/ModalPortal.js";
@@ -107,7 +108,7 @@ export function DockerImageManagement({
     try {
       setRegistries(await getDockerRegistries());
     } catch (error) {
-      setRegistriesError(errorMessage(error));
+      setRegistriesError(toErrorMessage(error));
     } finally {
       setRegistriesLoading(false);
     }
@@ -132,7 +133,7 @@ export function DockerImageManagement({
       setPullOpen(false);
       setPullReference("");
     } catch (error) {
-      const message = errorMessage(error);
+      const message = toErrorMessage(error);
       setPullError(message);
       onNotifyError(message);
     } finally {
@@ -151,7 +152,7 @@ export function DockerImageManagement({
       setSelectedImage(null);
       setDeleteConfirming(false);
     } catch (error) {
-      const message = errorMessage(error);
+      const message = toErrorMessage(error);
       setImageError(message);
       onNotifyError(message);
     } finally {
@@ -528,7 +529,7 @@ function DockerRegistryDialog({
       setEditing(null);
       setForm(EMPTY_REGISTRY_FORM);
     } catch (nextError) {
-      const message = errorMessage(nextError);
+      const message = toErrorMessage(nextError);
       setError(message);
       onNotifyError(message);
     } finally {
@@ -546,7 +547,7 @@ function DockerRegistryDialog({
       onNotifySuccess(String(t("workspace.management.docker.images.registryDeleted")));
       setDeleteCandidate(null);
     } catch (nextError) {
-      const message = errorMessage(nextError);
+      const message = toErrorMessage(nextError);
       setError(message);
       onNotifyError(message);
     } finally {
@@ -649,8 +650,4 @@ function dockerImageUsageTranslationKey(image: DockerImageSummary):
   if (usage === "in-use") return "workspace.management.docker.images.usage.inUse";
   if (usage === "unused") return "workspace.management.docker.images.usage.unused";
   return "workspace.management.docker.images.usage.unknown";
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

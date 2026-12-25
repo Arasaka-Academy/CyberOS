@@ -1,12 +1,10 @@
-import { useEffect, useState } from "react";
+import { MediaArtwork } from "../media/MediaArtwork.js";
 import { Disc3, ListMusic } from "lucide-react";
 import { musicCoverUrl } from "../../lib/music-api.js";
 
 export function MusicCover({ coverKey, className = "" }: { coverKey: string | null; className?: string }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [coverKey]);
   return <span className={`music-cover ${className}`}>
-    {coverKey && !failed ? <img src={musicCoverUrl(coverKey)} alt="" loading="lazy" onError={() => setFailed(true)} /> : <Disc3 aria-hidden="true" />}
+    <MediaArtwork src={musicCoverUrl(coverKey)} fallback={<Disc3 aria-hidden="true" />} />
   </span>;
 }
 

@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 依赖聊天页面、隔离夹具、工具验收子集与 Playwright。
- * [OUTPUT]: 验证会话切换、工具摘要、轮次重置和凭据输入。
+ * [INPUT]: 依赖应用入口、隔离 API、跨区域与工具验收子集及 Playwright。
+ * [OUTPUT]: 验证会话切换、跨区域状态、工具摘要、轮次重置和凭据输入。
  * [POS]: 聊天浏览器验收入口，不调用真实能力。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,6 +11,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { createServer } from "vite";
 import { registerToolActivityTests } from "./chat-tool-activity-tests.mjs";
+import { registerAppRegionTests } from "./app-region-tests.mjs";
 
 // Reuse the browser installed for the documentation smoke suite.
 const { chromium, expect } = createRequire(new URL("../docs/package.json", import.meta.url))("@playwright/test");
@@ -72,7 +73,7 @@ function snapshot(id) {
   };
 }
 
-async function openChat(t, { width = 1440, language = "en-US", reducedMotion = "no-preference", holdInitial = false, failure = null, initialApprovals = [], snapshotOverrides = {}, recordVideo = false } = {}) {
+async function openChat(t, { width = 1440, language = "en-US", reducedMotion = "no-preference", holdInitial = false, failure = null, initialApprovals = [], snapshotOverrides = {}, recordVideo = false, apiFixtures = {} } = {}) {
   const context = await browser.newContext({
     viewport: { width, height: 900 }, locale: language, reducedMotion,
     ...(recordVideo ? { recordVideo: { dir: fileURLToPath(new URL("../.cyberos/chat-typewriter/video", import.meta.url)), size: { width, height: 900 } } } : {})
@@ -104,7 +105,8 @@ async function openChat(t, { width = 1440, language = "en-US", reducedMotion = "
     "/api/files/batches": { batches: [] },
     "/api/notifications": { notifications: [], bluetoothTransfers: [], unreadCount: 0, bluetoothUnreadCount: 0 },
     "/api/notifications/summary": { operations: 0, bluetoothTransfers: 0, alerts: 0 },
-    "/api/monitoring/alerts/incidents": { incidents: [] }
+    "/api/monitoring/alerts/incidents": { incidents: [] },
+    ...apiFixtures
   };
   await page.route("**/health", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/**", async (route) => {
@@ -161,6 +163,7 @@ function emitChatEvent(id, type, content, runId = "typing-run") {
 }
 
 registerToolActivityTests({ openChat, ready, select, emitChatEvent, streams, timestamp, expect });
+registerAppRegionTests({ openChat, ready, timestamp, expect });
 
 test("full access restores automatic execution as running after reload", async t => {
   const { page, errors } = await openChat(t, { snapshotOverrides: {

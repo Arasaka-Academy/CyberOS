@@ -11,7 +11,7 @@ import { i18n, initI18n } from "../../i18n/index.js";
 import { SettingsNotificationsContent } from "./SettingsNotificationsPage.js";
 import type { BrowserNotificationState } from "../../lib/browser-notifications.js";
 import { SETTINGS_SECTIONS } from "../../config/settings.js";
-import { settingsSectionResources } from "./settings-resources.js";
+import { settingsSectionResources } from "../../lib/settings-resources.js";
 
 beforeAll(async () => { await initI18n(); });
 const state: BrowserNotificationState = {

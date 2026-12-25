@@ -4,6 +4,7 @@
  * [POS]: 下载面板的创建流程边界；关闭时释放预览并恢复焦点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { toErrorMessage } from "../../lib/format.js";
 import { Button as UiButton, Checkbox, DialogActions, DialogHeader, Field, Input } from "@cyberos/ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CheckCircle2, CircleAlert, Download, FileArchive, FileUp, FolderOpen, Link2, LoaderCircle, Magnet, X } from "lucide-react";
@@ -222,7 +223,7 @@ export function DownloadCreateDialog({ pools, selectedStoragePoolId, locale, onS
       setFileNameEdited(false);
     } catch (error) {
       if (torrentPreviewRequestRef.current === requestId) {
-        onNotifyError(errorMessage(error));
+        onNotifyError(toErrorMessage(error));
       }
     } finally {
       if (torrentPreviewRequestRef.current === requestId) {
@@ -282,7 +283,7 @@ export function DownloadCreateDialog({ pools, selectedStoragePoolId, locale, onS
       onClose();
       onNotifySuccess(t("workspace.downloads.created"));
     } catch (error) {
-      onNotifyError(errorMessage(error));
+      onNotifyError(toErrorMessage(error));
     } finally {
       setSubmitting(false);
     }
@@ -541,5 +542,3 @@ function isMagnetLink(value: string): boolean {
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 }
-
-function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }

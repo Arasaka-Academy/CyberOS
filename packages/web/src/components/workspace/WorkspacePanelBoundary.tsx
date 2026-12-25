@@ -1,9 +1,15 @@
+/**
+ * [INPUT]: 当前面板、可见性和面板内容。
+ * [OUTPUT]: 隔离加载失败并提供重载操作。
+ * [POS]: 按面板重置错误状态，复用面板名称与图标。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 import { Button, EmptyState } from "@cyberos/ui";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Component, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { WorkspacePanelId } from "../../lib/workspace-panel-settings.js";
-import { APP_REGISTRY } from "../../mobile/apps.js";
+import type { WorkspacePanelId } from "../../config/workspace-panels.js";
+import { workspaceApp } from "../../mobile/apps.js";
 import { PanelHeader } from "./PanelHeader.js";
 
 interface PanelBoundaryProps {
@@ -36,10 +42,9 @@ export class WorkspacePanelBoundary extends Component<PanelBoundaryProps, PanelB
 
 function PanelLoadError({ panel }: { panel: WorkspacePanelId }) {
   const { t } = useTranslation();
-  const definition = APP_REGISTRY.find((entry) => entry.id === panel)!;
-  const Icon = definition.Icon;
+  const { Icon, labelKey } = workspaceApp(panel);
   return <section className="workspace-management" data-panel-error={panel}>
-    <PanelHeader icon={<Icon size={20} aria-hidden="true" />} title={t(definition.labelKey)} subtitle={null} actions={null} />
+    <PanelHeader icon={<Icon size={20} aria-hidden="true" />} title={t(labelKey)} subtitle={null} actions={null} />
     <div className="management-body">
       <EmptyState role="alert" icon={<AlertTriangle size={24} aria-hidden="true" />}
         title={t("workspace.loading.panelFailed")}

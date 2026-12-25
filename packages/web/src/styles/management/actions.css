@@ -2,13 +2,7 @@
   white-space: normal;
 }
 
-.management-action-cluster {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  min-width: 0;
-}
-
+.management-action-cluster,
 .management-row-actions {
   display: flex;
   flex-wrap: wrap;

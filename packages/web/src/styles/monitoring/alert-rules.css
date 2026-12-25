@@ -43,10 +43,7 @@
   font-weight: 650;
 }
 
-.monitoring-alert-form input:not(.hud-switch-input) {
-  min-width: 0;
-}
-
+.monitoring-alert-form input:not(.hud-switch-input),
 .monitoring-alert-form .custom-select {
   min-width: 0;
 }

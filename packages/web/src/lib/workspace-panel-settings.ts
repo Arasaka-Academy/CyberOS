@@ -1,23 +1,13 @@
+/**
+ * [INPUT]: 工作区面板 ID 和浏览器存储。
+ * [OUTPUT]: 读取、校验和保存上次面板，存储不可用时回退到文件页。
+ * [POS]: 面板偏好持久化，复用纯路由配置。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { isWorkspacePanelId, type WorkspacePanelId } from "../config/workspace-panels.js";
+export { WORKSPACE_PANEL_IDS, type WorkspacePanelId } from "../config/workspace-panels.js";
+
 export const WORKSPACE_PANEL_STORAGE_KEY = "cyberos:last-workspace-panel";
-
-export const WORKSPACE_PANEL_IDS = [
-  "files",
-  "photos",
-  "music",
-  "video",
-  "terminal",
-  "downloads",
-  "monitoring",
-  "nvr",
-  "docker",
-  "virtualMachines",
-  "network",
-  "storage",
-  "shares"
-] as const;
-
-export type WorkspacePanelId = typeof WORKSPACE_PANEL_IDS[number];
-
 export const DEFAULT_WORKSPACE_PANEL: WorkspacePanelId = "files";
 
 interface StorageLike {
@@ -43,10 +33,6 @@ export function writeStoredWorkspacePanel(
   } catch {
     // Panel switching still works for the current session when persistence is unavailable.
   }
-}
-
-function isWorkspacePanelId(value: string | null): value is WorkspacePanelId {
-  return value !== null && (WORKSPACE_PANEL_IDS as readonly string[]).includes(value);
 }
 
 function browserStorage(): StorageLike | null {

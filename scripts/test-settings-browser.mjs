@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖隔离 API、设置页面与 Playwright。
- * [OUTPUT]: 验证设置保存、通知入口、响应布局与交互契约。
+ * [OUTPUT]: 验证设置页面按需加载、保存、草稿保留、通知入口、响应布局与交互契约。
  * [POS]: 浏览器设置验收入口，不访问生产配置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -59,6 +59,11 @@ async function openSettings(context, viewport = { width: 1440, height: 900 }, la
   const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
   context.after(() => page.close());
   const errors = [], mutations = [];
+  const pageModules = new Set();
+  page.on("request", request => {
+    const match = /\/components\/settings\/([^/]+Page)\.tsx$/u.exec(new URL(request.url()).pathname);
+    if (match) pageModules.add(match[1]);
+  });
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(language => {
     globalThis.localStorage.setItem("cyberos:language", language);
@@ -98,7 +103,7 @@ async function openSettings(context, viewport = { width: 1440, height: 900 }, la
     return SETTINGS_SECTIONS.map(section => ({ id: section.id, title: settingsSectionTitle(section, i18n.t.bind(i18n)) }));
   });
   assert.equal(sections.length, SETTINGS_SECTIONS.length);
-  return { page, sections, errors, mutations, viewport, overrides };
+  return { page, sections, errors, mutations, viewport, overrides, pageModules };
 }
 
 async function selectSection(view, id) {
@@ -110,6 +115,43 @@ async function selectSection(view, id) {
   await page.evaluate(() => globalThis.document.fonts.ready);
   await page.waitForTimeout(100);
 }
+
+test("settings page modules load only when their section opens", async context => {
+  const view = await openSettings(context);
+  const { page, pageModules } = view;
+  await expect(page.locator(".settings-overview-details")).toBeVisible();
+  assert.deepEqual([...pageModules], ["SettingsOverviewPage"]);
+
+  await selectSection(view, "downloads");
+  await expect(page.locator(".settings-downloads-grid")).toBeVisible();
+  assert.deepEqual([...pageModules], ["SettingsOverviewPage", "SettingsDownloadsPage"]);
+  await selectSection(view, "photos");
+  await expect(page.locator(".settings-photo-context")).toBeVisible();
+  assert.deepEqual([...pageModules], ["SettingsOverviewPage", "SettingsDownloadsPage", "SettingsPhotosPage"]);
+  await expect(page.locator('.settings-nav [aria-current="page"]')).toBeFocused();
+  assert.deepEqual(view.mutations, []);
+  assert.deepEqual(view.errors, []);
+});
+
+test("share account draft survives application sync without reloading share settings", async context => {
+  const view = await openSettings(context);
+  await selectSection(view, "shares");
+  const { page } = view;
+  const username = page.locator('.settings-shares-grid input[autocomplete="username"]');
+  await username.fill("draft-user");
+  const reads = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/settings/shares") reads.push(request.method());
+  });
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === "/api/sessions");
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("online")));
+  await refreshed;
+  await page.waitForLoadState("networkidle");
+  await expect(username).toHaveValue("draft-user");
+  assert.deepEqual(reads, []);
+  assert.deepEqual(view.mutations, []);
+  assert.deepEqual(view.errors, []);
+});
 
 test("Agent full access saves globally and restores individual policies", async context => {
   for (const width of [1440, 390]) for (const language of ["en", "zh-CN"]) {
@@ -276,7 +318,7 @@ test("settings navigation groups keep their order, search and selection on deskt
           : ["常规", "网络与连接", "文件与数据", "媒体与下载", "AI 与语音", "系统与维护"];
         await expect(navigation.locator("h3")).toHaveText(labels);
         await expect(navigation.locator("button strong")).toHaveText(view.sections.map(section => section.title));
-        assert.deepEqual(await navigation.locator("section").evaluateAll(groups => groups.map(group => group.querySelectorAll("button").length)), [5, 4, 4, 5, 5, 5]);
+        assert.deepEqual(await navigation.locator("section").evaluateAll(groups => groups.map(group => group.querySelectorAll("button").length)), [5, 4, 4, 5, 5, 6]);
         const clippedLabels = await navigation.locator("h3, button strong").evaluateAll(elements => elements.filter(element => element.scrollWidth > element.clientWidth + 1).map(element => element.textContent));
         assert.deepEqual(clippedLabels, []);
         await expect(navigation).toHaveCSS("scroll-padding-bottom", "6px");

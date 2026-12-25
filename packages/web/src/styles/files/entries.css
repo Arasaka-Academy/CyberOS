@@ -165,10 +165,7 @@
 .file-name .file-type-directory,
 .file-name .file-type-symlink,
 .file-type-label.file-type-directory,
-.file-type-label.file-type-symlink {
-  color: var(--cyberos-color-focus-text);
-}
-
+.file-type-label.file-type-symlink,
 .file-name .file-type-code,
 .file-name .file-type-shell,
 .file-type-label.file-type-code,
@@ -204,10 +201,7 @@
 .file-name .file-type-audio,
 .file-name .file-type-video,
 .file-type-label.file-type-audio,
-.file-type-label.file-type-video {
-  color: var(--cyberos-color-focus-text);
-}
-
+.file-type-label.file-type-video,
 .file-name .file-type-spreadsheet,
 .file-name .file-type-database,
 .file-type-label.file-type-spreadsheet,

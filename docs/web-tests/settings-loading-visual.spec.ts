@@ -24,7 +24,7 @@ for (const locale of ["en", "zh-CN"]) for (const viewport of viewports) {
     } else await expect(page.locator(".settings-nav")).toBeVisible();
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    await page.route(/\/components\/settings\/SettingsContent\.tsx(?:\?|$)/, async route => { await gate; await route.continue(); });
+    await page.route(/\/components\/settings\/SettingsModelProvidersPage\.tsx(?:\?|$)/, async route => { await gate; await route.continue(); });
     await page.route("**/api/settings/model-provider", async route => { await gate; await route.fulfill({ json: { settings: provider } }); });
     try {
       if (viewport.width > 1040) await page.getByRole("button", { name: locale === "en" ? "System settings" : "系统设置", exact: true }).click();

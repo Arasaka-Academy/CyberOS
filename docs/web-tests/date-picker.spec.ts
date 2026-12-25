@@ -47,12 +47,13 @@ test("NVR disables future dates and clearing its required date", async ({ page }
   await page.route("**/api/nvr", route => route.fulfill({ json: { devices: [], usedBytes: 0, policy: { quotaBytes: 1000, retentionDays: 7 }, heartbeatAt: null } }));
   await page.goto("/#/app/nvr");
   await page.getByRole("tab", { name: "Playback", exact: true }).click();
-  const field = page.locator(".nvr-filters .date-picker");
+  const field = page.getByRole("group", { name: "Camera and date" }).locator(".date-picker");
   await field.getByRole("button").click();
   const calendar = page.locator("[data-cyber-date-picker-panel]");
   await expect(calendar.locator('[data-date="2026-11-12"]')).toBeDisabled();
   await expect(calendar.getByRole("button", { name: "Next month", exact: true })).toBeDisabled();
   await expect(calendar.getByRole("button", { name: "Clear", exact: true })).toBeDisabled();
+  await expect(calendar.locator('[data-date="2026-11-11"]')).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(calendar.locator('[data-date="2026-11-11"]')).toBeFocused();
   await calendar.locator('[data-date="2026-11-10"]').click();
@@ -83,6 +84,7 @@ test("date-time selection stays inside the incident dialog and keeps local hours
   await expect(dialog).toBeVisible();
   await expect(field.getByRole("button")).toBeFocused();
   await field.getByRole("button").click();
+  await expect(calendar.locator('[data-date="2026-11-12"]')).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(calendar).toHaveCount(0);
   await expect(dialog).toBeVisible();

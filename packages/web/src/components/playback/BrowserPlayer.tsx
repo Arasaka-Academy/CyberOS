@@ -3,7 +3,7 @@ import { CustomSelect } from "../common/CustomSelect.js";
 import { PlaybackSlider } from "./PlaybackSlider.js";
 import { PlaybackTargetSelect } from "./PlaybackTargetSelect.js";
 import { useContext, useEffect, useRef, useState } from "react";
-import Hls from "hls.js";
+import { attachBrowserVideo } from "../../lib/browser-video.js";
 import {
   Maximize,
   Minimize2,
@@ -56,40 +56,12 @@ function BrowserPlayerSurface() {
     const video = p.videoRef.current;
     if (!video || b.session.state !== "ready") return;
     setError(null);
-    let hls: Hls | null = null;
-    const ready = () => {
-      if (b.session.mode === "direct")
-        video.currentTime = b.session.startPositionSeconds;
-      void video.play().catch(() => p.updateBrowser({ playing: false }));
-    };
-    if (b.session.mode === "direct") {
-      video.src = b.session.url;
-      video.addEventListener("loadedmetadata", ready, { once: true });
-    } else if (Hls.isSupported()) {
-      // Prefer MSE: native capability hints can succeed even when the browser
-      // cannot play our rolling playlist.
-      hls = new Hls({
-        startPosition: 0,
-        maxBufferLength: 24,
-        backBufferLength: 8,
-      });
-      hls.loadSource(b.session.url);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, ready);
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) setError(translate.current("video.streamFailed"));
-      });
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = b.session.url;
-      video.addEventListener("loadedmetadata", ready, { once: true });
-    } else setError(translate.current("video.streamUnsupported"));
-    return () => {
-      video.pause();
-      video.removeEventListener("loadedmetadata", ready);
-      hls?.destroy();
-      video.removeAttribute("src");
-      video.load();
-    };
+    return attachBrowserVideo(
+      video,
+      b.session,
+      key => setError(translate.current(key)),
+      () => p.updateBrowser({ playing: false }),
+    );
   }, [
     b.session.id,
     b.session.state,

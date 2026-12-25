@@ -230,10 +230,7 @@
     width: min(360px, calc(100cqw - 20px));
   }
 
-  .photo-search-field {
-    flex-basis: 100%;
-  }
-
+  .photo-search-field,
   .photo-skeleton-search {
     flex-basis: 100%;
   }

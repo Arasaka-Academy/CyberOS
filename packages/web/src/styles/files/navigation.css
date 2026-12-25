@@ -338,14 +338,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .files-navigation-bar .search {
-    grid-column: 1;
-  }
-
-  .workspace-search-controls {
-    grid-column: 1;
-  }
-
+  .files-navigation-bar .search,
+  .workspace-search-controls,
   .file-batch-toolbar {
     grid-column: 1;
   }

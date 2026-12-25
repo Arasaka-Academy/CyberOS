@@ -1,33 +1,17 @@
+/**
+ * [INPUT]: 终端面板可见性、标签生命周期与工作台控制器。
+ * [OUTPUT]: 终端标题栏、会话画布、状态和对话框。
+ * [POS]: 只组合已访问会话，切换标签保留各自连接。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 import { Button as UiButton, DialogActions, DialogHeader, Field, Input } from "@cyberos/ui";
 import { ModalPortal } from "../common/ModalPortal.js";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent as ReactKeyboardEvent
-} from "react";
 import { useTranslation } from "react-i18next";
 import { LoaderCircle, Pencil, Plus, RefreshCw, TerminalSquare, X } from "lucide-react";
-import {
-  activateTerminalTab,
-  createTerminalTab,
-  deleteTerminalTab,
-  getTerminalTabs,
-  initializeTerminalTabs,
-  renameTerminalTab,
-  restartTerminalTab,
-  type TerminalTab,
-  type TerminalTabState
-} from "../../api.js";
-import {
-  shouldInitializeTerminalTabs,
-  terminalTabLabel,
-  terminalTabNavigationTarget,
-  type TerminalTabNavigationKey
-} from "../../lib/terminal-tabs.js";
-import type { TerminalViewState } from "../../lib/terminal-workbench.js";
+import { terminalTabLabel } from "../../lib/terminal-tabs.js";
+import { TerminalTabBar } from "./terminal/TerminalTabBar.js";
+import { useTerminalTabs } from "./terminal/useTerminalTabs.js";
+export { TerminalTabBar } from "./terminal/TerminalTabBar.js";
 import { TerminalSessionView } from "./terminal/TerminalSessionView.js";
 import { TerminalToolbar, TerminalSearchBar, TerminalStatusBar } from "./terminal/TerminalControls.js";
 import { TerminalClipboardDialog } from "./terminal/TerminalClipboardDialog.js";
@@ -42,256 +26,13 @@ export function LocalTerminalPanel({
   active: boolean;
 }) {
   const { t } = useTranslation();
-  const requestVersionRef = useRef(0);
-  const actionVersionRef = useRef(0);
-  const [tabState, setTabState] = useState<TerminalTabState | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [settled, setSettled] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
-  const [visitedTabIds, setVisitedTabIds] = useState<Set<string>>(() => new Set());
-  const [viewStates, setViewStates] = useState<Record<string, TerminalViewState>>({});
-  const [connectionVersions, setConnectionVersions] = useState<Record<string, number>>({});
-  const [renameCandidate, setRenameCandidate] = useState<TerminalTab | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [closeCandidate, setCloseCandidate] = useState<TerminalTab | null>(null);
-
-  const applyState = useCallback((nextState: TerminalTabState) => {
-    setTabState(nextState);
-    if (nextState.activeTabId) {
-      setVisitedTabIds((current) => addToSet(current, nextState.activeTabId!));
-    }
-  }, []);
-
-  const refreshTabs = useCallback(async (showLoading: boolean) => {
-    const requestVersion = ++requestVersionRef.current;
-    if (showLoading) {
-      setLoading(true);
-    }
-    try {
-      let nextState = await getTerminalTabs();
-      if (shouldInitializeTerminalTabs(nextState)) {
-        nextState = await initializeTerminalTabs();
-      }
-      if (requestVersion === requestVersionRef.current) {
-        applyState(nextState);
-        setLoadError(null);
-        setSettled(true);
-      }
-    } catch (error) {
-      if (requestVersion === requestVersionRef.current) {
-        setLoadError(errorMessage(error));
-        setSettled(true);
-      }
-    } finally {
-      if (requestVersion === requestVersionRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [applyState]);
-
-  useEffect(() => {
-    requestVersionRef.current += 1;
-    actionVersionRef.current += 1;
-    setTabState(null);
-    setLoading(false);
-    setSettled(false);
-    setLoadError(null);
-    setActionError(null);
-    setPendingAction(null);
-    setVisitedTabIds(new Set());
-    setViewStates({});
-    setConnectionVersions({});
-    setRenameCandidate(null);
-    setCloseCandidate(null);
-  }, []);
-
-  useEffect(() => {
-    if (active) {
-      void refreshTabs(true);
-    }
-  }, [active, refreshTabs]);
-
-  useEffect(() => {
-    const handleFocus = () => {
-      if (active) {
-        void refreshTabs(false);
-      }
-    };
-    window.addEventListener("focus", handleFocus);
-    return () => window.removeEventListener("focus", handleFocus);
-  }, [active, refreshTabs]);
-
-  const updateViewState = useCallback((tabId: string, nextState: TerminalViewState) => {
-    setViewStates((current) => {
-      const previous = current[tabId];
-      if (previous?.status === nextState.status && previous.diagnostic === nextState.diagnostic
-        && previous.cols === nextState.cols && previous.rows === nextState.rows
-        && previous.hasSelection === nextState.hasSelection && previous.connectionId === nextState.connectionId) {
-        return current;
-      }
-      return { ...current, [tabId]: nextState };
-    });
-  }, []);
-
-  async function selectTab(tabId: string) {
-    if (!tabState || tabState.activeTabId === tabId || pendingAction) {
-      return;
-    }
-    const previousState = tabState;
-    const actionVersion = ++actionVersionRef.current;
-    applyState({ ...tabState, activeTabId: tabId });
-    setActionError(null);
-    setPendingAction(`activate:${tabId}`);
-    try {
-      const nextState = await activateTerminalTab(tabId);
-      if (actionVersion === actionVersionRef.current) {
-        requestVersionRef.current += 1;
-        applyState(nextState);
-      }
-    } catch (error) {
-      if (actionVersion === actionVersionRef.current) {
-        setTabState(previousState);
-        setActionError(errorMessage(error));
-      }
-    } finally {
-      if (actionVersion === actionVersionRef.current) {
-        setPendingAction(null);
-      }
-    }
-  }
-
-  async function createTab() {
-    if (pendingAction) {
-      return;
-    }
-    setActionError(null);
-    const actionVersion = ++actionVersionRef.current;
-    setPendingAction("create");
-    try {
-      const nextState = await createTerminalTab();
-      if (actionVersion === actionVersionRef.current) {
-        requestVersionRef.current += 1;
-        applyState(nextState);
-      }
-    } catch (error) {
-      if (actionVersion === actionVersionRef.current) {
-        setActionError(
-          errorMessage(error) === "Terminal session limit reached"
-            ? String(t("workspace.terminal.limitReached", { count: tabState?.maxSessions ?? 32 }))
-            : errorMessage(error)
-        );
-      }
-    } finally {
-      if (actionVersion === actionVersionRef.current) {
-        setPendingAction(null);
-      }
-    }
-  }
-
-  function openRenameDialog(tab: TerminalTab) {
-    setRenameCandidate(tab);
-    setRenameValue(tab.customTitle ?? "");
-    setActionError(null);
-  }
-
-  async function submitRename(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!renameCandidate || pendingAction) {
-      return;
-    }
-    const customTitle = renameValue.trim() || null;
-    const actionVersion = ++actionVersionRef.current;
-    setActionError(null);
-    setPendingAction("rename");
-    try {
-      const nextState = await renameTerminalTab(renameCandidate.id, customTitle);
-      if (actionVersion === actionVersionRef.current) {
-        requestVersionRef.current += 1;
-        applyState(nextState);
-        setRenameCandidate(null);
-      }
-    } catch (error) {
-      if (actionVersion === actionVersionRef.current) {
-        setActionError(errorMessage(error));
-      }
-    } finally {
-      if (actionVersion === actionVersionRef.current) {
-        setPendingAction(null);
-      }
-    }
-  }
-
-  async function restartTab(tabId: string) {
-    if (pendingAction) {
-      return;
-    }
-    const actionVersion = ++actionVersionRef.current;
-    setActionError(null);
-    setPendingAction("restart");
-    try {
-      const nextState = await restartTerminalTab(tabId);
-      if (actionVersion === actionVersionRef.current) {
-        requestVersionRef.current += 1;
-        applyState(nextState);
-        setConnectionVersions((current) => ({ ...current, [tabId]: (current[tabId] ?? 0) + 1 }));
-        updateViewState(tabId, { status: "connecting", diagnostic: null });
-      }
-    } catch (error) {
-      if (actionVersion === actionVersionRef.current) {
-        setActionError(errorMessage(error));
-      }
-    } finally {
-      if (actionVersion === actionVersionRef.current) {
-        setPendingAction(null);
-      }
-    }
-  }
-
-  async function closeTab() {
-    if (!closeCandidate || pendingAction) {
-      return;
-    }
-    const tabId = closeCandidate.id;
-    const actionVersion = ++actionVersionRef.current;
-    setActionError(null);
-    setPendingAction("close");
-    try {
-      const nextState = await deleteTerminalTab(tabId);
-      if (actionVersion === actionVersionRef.current) {
-        requestVersionRef.current += 1;
-        applyState(nextState);
-        setVisitedTabIds((current) => removeFromSet(current, tabId));
-        setViewStates((current) => omitKey(current, tabId));
-        setConnectionVersions((current) => omitKey(current, tabId));
-        setCloseCandidate(null);
-      }
-    } catch (error) {
-      if (actionVersion === actionVersionRef.current) {
-        setActionError(errorMessage(error));
-      }
-    } finally {
-      if (actionVersion === actionVersionRef.current) {
-        setPendingAction(null);
-      }
-    }
-  }
-
-  function reconnect(tabId: string) {
-    setConnectionVersions((current) => ({ ...current, [tabId]: (current[tabId] ?? 0) + 1 }));
-    updateViewState(tabId, { status: "connecting", diagnostic: null });
-  }
-
-  const initialLoading = !settled;
-  const tabs = initialLoading ? [] : tabState?.tabs ?? [];
-  const activeTab = tabs.find((tab) => tab.id === tabState?.activeTabId) ?? null;
-  const activeViewState = activeTab
-    ? viewStates[activeTab.id] ?? { status: "connecting" as const, diagnostic: null }
-    : null;
-  const atLocalLimit = Boolean(tabState && tabs.length >= tabState.maxSessions);
-  const visibleTabs = tabs.filter((tab) => visitedTabIds.has(tab.id));
-  const currentLoadError = loadError;
+  const {
+    tabState, initialLoading, loading, currentLoadError, tabs, activeTab, activeViewState,
+    atLocalLimit, visibleTabs, pendingAction, actionError, setActionError, connectionVersions,
+    renameCandidate, setRenameCandidate, renameValue, setRenameValue, closeCandidate, setCloseCandidate,
+    selectTab, refreshTabs, updateViewState, openRenameDialog, submitRename, closeTab, reconnect, createTab, restartTab
+  } = useTerminalTabs(active);
+  const controlsDisabled = initialLoading || !activeTab || Boolean(pendingAction);
   const workbench = useTerminalWorkbench({ active, tabId: activeTab?.id ?? null, busy: Boolean(pendingAction), viewState: activeViewState });
 
   return (
@@ -313,7 +54,7 @@ export function LocalTerminalPanel({
             label={t("workspace.terminal.rename")}
             type="button"
             onClick={() => activeTab && openRenameDialog(activeTab)}
-            disabled={initialLoading || !activeTab || Boolean(pendingAction)}
+            disabled={controlsDisabled}
           >
             <Pencil aria-hidden="true" size={16} />
           </PanelHeaderAction>
@@ -321,7 +62,7 @@ export function LocalTerminalPanel({
             label={t("workspace.terminal.restart")}
             type="button"
             onClick={() => activeTab && void restartTab(activeTab.id)}
-            disabled={initialLoading || !activeTab || Boolean(pendingAction)}
+            disabled={controlsDisabled}
           >
             <RefreshCw aria-hidden="true" size={16} />
           </PanelHeaderAction>
@@ -333,7 +74,7 @@ export function LocalTerminalPanel({
               setActionError(null);
               if (activeTab) setCloseCandidate(activeTab);
             }}
-            disabled={initialLoading || !activeTab || Boolean(pendingAction)}
+            disabled={controlsDisabled}
           >
             <X aria-hidden="true" size={17} />
           </PanelHeaderAction>
@@ -358,7 +99,7 @@ export function LocalTerminalPanel({
             <div className="workspace-terminal-tabs-placeholder" aria-hidden="true" />
           )}
           <TerminalToolbar
-            disabled={initialLoading || !activeTab || Boolean(pendingAction)}
+            disabled={controlsDisabled}
             connected={activeViewState?.status === "connected"}
             hasSelection={Boolean(activeViewState?.hasSelection)}
             searchOpen={workbench.searchOpen}
@@ -489,88 +230,6 @@ export function LocalTerminalPanel({
   );
 }
 
-export function TerminalTabBar({
-  tabs,
-  activeTabId,
-  maxSessions,
-  createDisabled,
-  onSelect,
-  onCreate,
-  onRename
-}: {
-  tabs: TerminalTab[];
-  activeTabId: string | null;
-  maxSessions: number;
-  createDisabled: boolean;
-  onSelect: (tabId: string) => void;
-  onCreate: () => void;
-  onRename?: (tab: TerminalTab) => void;
-}) {
-  const { t } = useTranslation();
-  const tabRefs = useRef(new Map<string, HTMLButtonElement>());
-
-  useEffect(() => {
-    if (activeTabId) {
-      tabRefs.current.get(activeTabId)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-  }, [activeTabId, tabs]);
-
-  function handleKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, tabId: string) {
-    if (!isTerminalNavigationKey(event.key)) {
-      return;
-    }
-    event.preventDefault();
-    const targetId = terminalTabNavigationTarget(tabs, tabId, event.key);
-    if (!targetId) {
-      return;
-    }
-    onSelect(targetId);
-    window.setTimeout(() => tabRefs.current.get(targetId)?.focus(), 0);
-  }
-
-  return (
-    <div className="workspace-terminal-tabbar">
-      <div className="workspace-terminal-tabs" role="tablist" aria-label={t("workspace.terminal.tabsLabel")}>
-        {tabs.map((tab) => {
-          const selected = tab.id === activeTabId;
-          return (
-            <UiButton variant="ghost"
-              key={tab.id}
-              ref={(element) => {
-                if (element) tabRefs.current.set(tab.id, element);
-                else tabRefs.current.delete(tab.id);
-              }}
-              type="button"
-              role="tab"
-              className={`workspace-terminal-tab${selected ? " is-active" : ""}`}
-              aria-selected={selected}
-              aria-controls={`terminal-panel-${tab.id}`}
-              tabIndex={selected ? 0 : -1}
-              data-tooltip={terminalTabLabel(tab, t)}
-              onClick={() => onSelect(tab.id)}
-              onDoubleClick={() => onRename?.(tab)}
-              onKeyDown={(event) => handleKeyDown(event, tab.id)}
-            >
-              <TerminalSquare aria-hidden="true" size={14} />
-              <span>{terminalTabLabel(tab, t)}</span>
-            </UiButton>
-          );
-        })}
-      </div>
-      <UiButton iconOnly variant="ghost"
-        type="button"
-        className="workspace-terminal-new-tab"
-        onClick={onCreate}
-        disabled={createDisabled}
-        data-tooltip={createDisabled && tabs.length >= maxSessions ? t("workspace.terminal.limitReached", { count: maxSessions }) : t("workspace.terminal.newTab")}
-        aria-label={t("workspace.terminal.newTab")}
-      >
-        <Plus aria-hidden="true" size={15} />
-      </UiButton>
-    </div>
-  );
-}
-
 export function terminalInitialLoadPending(terminalScope: string | undefined, settledScope: string | null): boolean {
   return Boolean(terminalScope && terminalScope !== settledScope);
 }
@@ -601,32 +260,4 @@ function TerminalEmptyState({
       ) : null}
     </div>
   );
-}
-
-function isTerminalNavigationKey(key: string): key is TerminalTabNavigationKey {
-  return key === "ArrowLeft" || key === "ArrowRight" || key === "Home" || key === "End";
-}
-
-function addToSet(current: Set<string>, value: string): Set<string> {
-  if (current.has(value)) {
-    return current;
-  }
-  const next = new Set(current);
-  next.add(value);
-  return next;
-}
-
-function removeFromSet(current: Set<string>, value: string): Set<string> {
-  const next = new Set(current);
-  next.delete(value);
-  return next;
-}
-
-function omitKey<T>(current: Record<string, T>, key: string): Record<string, T> {
-  const { [key]: _removed, ...next } = current;
-  return next;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

@@ -1,5 +1,3 @@
-import { Button as UiButton, DialogActions } from "@cyberos/ui";
-import { ModalPortal } from "../common/ModalPortal.js";
 import {
   createContext,
   useCallback,
@@ -19,7 +17,9 @@ import {
 } from "../../lib/music-api.js";
 import { acceptMusicSnapshot } from "../../lib/music-state.js";
 import { useOptionalPlayback } from "../playback/PlaybackProvider.js";
-import { useModalDialog } from "../workspace/useModalDialog.js";
+import { PlaybackTakeoverDialog } from "../playback/PlaybackTakeoverDialog.js";
+
+export { PlaybackTakeoverDialog as MusicTakeoverDialog };
 
 type WithoutVersion<T> = T extends { expectedQueueVersion: number }
   ? Omit<T, "expectedQueueVersion">
@@ -211,7 +211,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     <MusicContext.Provider value={value}>
       {children}
       {pending ? (
-        <MusicTakeoverDialog
+        <PlaybackTakeoverDialog
           title={t("music.takeoverTitle")}
           body={t("music.takeoverVideo")}
           busy={busy}
@@ -220,53 +220,5 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         />
       ) : null}
     </MusicContext.Provider>
-  );
-}
-
-export function MusicTakeoverDialog({
-  title,
-  body,
-  busy = false,
-  onCancel,
-  onConfirm,
-}: {
-  title: string;
-  body: string;
-  busy?: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const { t } = useTranslation();
-  const ref = useModalDialog(onCancel, busy);
-  return (
-    <ModalPortal
-      className="management-dialog-backdrop music-dialog-backdrop"
-      role="presentation"
-    >
-      <section
-        className="music-dialog"
-        ref={ref}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="music-takeover-title"
-      >
-        <h2 id="music-takeover-title">{title}</h2>
-        <p>{body}</p>
-        <DialogActions>
-          <UiButton variant="plain" type="button" disabled={busy} onClick={onCancel} className="plain-button">
-            {t("common.actions.cancel")}
-          </UiButton>
-          <UiButton variant="primary"
-            className="primary-button"
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-          >
-            {t("music.switchPlayback")}
-          </UiButton>
-        </DialogActions>
-      </section>
-    </ModalPortal>
   );
 }

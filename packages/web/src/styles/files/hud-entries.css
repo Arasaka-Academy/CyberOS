@@ -25,10 +25,7 @@
   color: var(--focus-text);
 }
 
-.files-content-breadcrumbs button:hover:not(:disabled) {
-  color: var(--accent-text);
-}
-
+.files-content-breadcrumbs button:hover:not(:disabled),
 .files-content-breadcrumbs button[aria-current="page"] {
   color: var(--accent-text);
 }

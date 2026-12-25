@@ -1,4 +1,5 @@
-import { Button as UiButton, DialogActions, Field, Input, Notice, Section } from "@cyberos/ui";
+import { NumberField } from "../common/NumberField.js";
+import { Button as UiButton, DialogActions, Notice, Section } from "@cyberos/ui";
 import { useEffect, useState, type FormEvent } from "react";
 import { Activity, Check, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -85,8 +86,4 @@ export function SettingsMonitoringContent({
       {form ? <DialogActions className="settings-actions"><div><UiButton variant="primary" className="primary-button" type="submit" disabled={busy} aria-busy={busy || undefined}>{busy ? <LoaderCircle className="is-spinning" size={15} /> : <Check size={15} />}{t("common.actions.saveChanges")}</UiButton></div></DialogActions> : null}
     </form>
   );
-}
-
-function NumberField({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (value: number) => void }) {
-  return <Field label={label}><Input type="number" min={min} max={max} value={value} onChange={(event) => onChange(Number(event.target.value))} /></Field>;
 }

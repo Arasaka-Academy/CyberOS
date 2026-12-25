@@ -1,4 +1,5 @@
-import { Button as UiButton, Field, Input, Section } from "@cyberos/ui";
+import { NumberField } from "../common/NumberField.js";
+import { Button as UiButton, Section } from "@cyberos/ui";
 import { FormEvent, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Database, LoaderCircle, RefreshCw } from "lucide-react";
@@ -69,20 +70,20 @@ export function SettingsIndexerPage({
             <Section className="settings-section-card" title={t("settings.indexer.workersTitle")} description={t("settings.indexer.workersDescription")}>
 
               <fieldset className="settings-field-grid" disabled={disabled}>
-                <NumberField label={t("settings.indexer.scanConcurrency")} value={draft.scanConcurrency} min={1} max={16} onChange={(value) => setDraft((current) => ({ ...current, scanConcurrency: value }))} />
-                <NumberField label={t("settings.indexer.extractionConcurrency")} value={draft.extractionConcurrency} min={1} max={8} onChange={(value) => setDraft((current) => ({ ...current, extractionConcurrency: value }))} />
-                <NumberField label={t("settings.indexer.reconciliationMinutes")} value={draft.reconciliationIntervalMs / 60_000} min={1} max={1440} onChange={(value) => setDraft((current) => ({ ...current, reconciliationIntervalMs: value * 60_000 }))} />
-                <NumberField label={t("settings.indexer.commandTimeoutSeconds")} value={draft.commandTimeoutMs / 1000} min={5} max={900} onChange={(value) => setDraft((current) => ({ ...current, commandTimeoutMs: value * 1000 }))} />
+                <NumberField className="settings-preference-field" step={1} label={t("settings.indexer.scanConcurrency")} value={draft.scanConcurrency} min={1} max={16} onChange={(value) => setDraft((current) => ({ ...current, scanConcurrency: value }))} />
+                <NumberField className="settings-preference-field" step={1} label={t("settings.indexer.extractionConcurrency")} value={draft.extractionConcurrency} min={1} max={8} onChange={(value) => setDraft((current) => ({ ...current, extractionConcurrency: value }))} />
+                <NumberField className="settings-preference-field" step={1} label={t("settings.indexer.reconciliationMinutes")} value={draft.reconciliationIntervalMs / 60_000} min={1} max={1440} onChange={(value) => setDraft((current) => ({ ...current, reconciliationIntervalMs: value * 60_000 }))} />
+                <NumberField className="settings-preference-field" step={1} label={t("settings.indexer.commandTimeoutSeconds")} value={draft.commandTimeoutMs / 1000} min={5} max={900} onChange={(value) => setDraft((current) => ({ ...current, commandTimeoutMs: value * 1000 }))} />
               </fieldset>
             </Section>
 
             <Section className="settings-section-card" title={t("settings.indexer.limitsTitle")} description={t("settings.indexer.limitsDescription")}>
 
               <fieldset className="settings-field-grid" disabled={disabled}>
-                <NumberField label={t("settings.indexer.textLimitMiB")} value={draft.maxExtractedTextBytes / 1024 ** 2} min={0.0625} max={16} step={0.0625} onChange={(value) => setDraft((current) => ({ ...current, maxExtractedTextBytes: Math.round(value * 1024 ** 2) }))} />
-                <NumberField label={t("settings.indexer.documentLimitMiB")} value={draft.maxSourceDocumentBytes / 1024 ** 2} min={1} max={2 * 1024 ** 2} onChange={(value) => setDraft((current) => ({ ...current, maxSourceDocumentBytes: Math.round(value * 1024 ** 2) }))} />
-                <NumberField label={t("settings.indexer.pdfPages")} value={draft.maxPdfTextPages} min={1} max={5000} onChange={(value) => setDraft((current) => ({ ...current, maxPdfTextPages: value }))} />
-                <NumberField label={t("settings.indexer.ocrPages")} value={draft.maxOcrPages} min={1} max={100} onChange={(value) => setDraft((current) => ({ ...current, maxOcrPages: value }))} />
+                <NumberField className="settings-preference-field" label={t("settings.indexer.textLimitMiB")} value={draft.maxExtractedTextBytes / 1024 ** 2} min={0.0625} max={16} step={0.0625} onChange={(value) => setDraft((current) => ({ ...current, maxExtractedTextBytes: Math.round(value * 1024 ** 2) }))} />
+                <NumberField className="settings-preference-field" step={1} label={t("settings.indexer.documentLimitMiB")} value={draft.maxSourceDocumentBytes / 1024 ** 2} min={1} max={2 * 1024 ** 2} onChange={(value) => setDraft((current) => ({ ...current, maxSourceDocumentBytes: Math.round(value * 1024 ** 2) }))} />
+                <NumberField className="settings-preference-field" step={1} label={t("settings.indexer.pdfPages")} value={draft.maxPdfTextPages} min={1} max={5000} onChange={(value) => setDraft((current) => ({ ...current, maxPdfTextPages: value }))} />
+                <NumberField className="settings-preference-field" step={1} label={t("settings.indexer.ocrPages")} value={draft.maxOcrPages} min={1} max={100} onChange={(value) => setDraft((current) => ({ ...current, maxOcrPages: value }))} />
               </fieldset>
             </Section>
 
@@ -161,21 +162,6 @@ export function SettingsIndexerPage({
   );
 }
 
-function NumberField({ label, value, min, max, step = 1, onChange }: {
-  label: ReactNode;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <Field className="settings-preference-field" label={label}>
-
-      <Input type="number" value={value} min={min} max={max} step={step} onChange={(event) => onChange(Number(event.target.value))} />
-    </Field>
-  );
-}
 
 function StatusRow({ label, value }: { label: ReactNode; value: ReactNode }) {
   return <div><dt>{label}</dt><dd>{value}</dd></div>;

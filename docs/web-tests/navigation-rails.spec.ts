@@ -34,6 +34,10 @@ async function openNavigation(page: Page, { count = 6, unread = 0, scheme = "neo
   await page.goto("/");
   await expect(page.locator(".agent-list .session-item")).toHaveCount(count);
   await page.evaluate(() => document.fonts.ready);
+  // Both panes translate during their initial reveal. Measure the settled rails.
+  await page.locator(".chat-pane, .workspace-pane").evaluateAll(async panes => {
+    await Promise.allSettled(panes.flatMap(pane => pane.getAnimations().map(animation => animation.finished)));
+  });
 }
 
 async function dimensions(locator: Locator) {

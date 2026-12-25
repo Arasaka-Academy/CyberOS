@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createElement, createRef, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AppStatus } from "../../config/status.js";
+import type { CapabilityApproval } from "../../api.js";
+import { ApprovalDialog } from "./ChatApprovals.js";
 import { initI18n } from "../../i18n/index.js";
 import {
   ChatMessageContent,
@@ -13,19 +14,50 @@ import {
   shouldSubmitComposerMessage
 } from "./ChatPane.js";
 
-type ComposerKeyDownEvent = Parameters<typeof shouldSubmitComposerMessage>[0];
+const defaultSession = {
+  id: "session-1",
+  storagePoolId: "root-1",
+  currentPath: ".",
+  createdAt: "2026-09-17T10:00:00.000Z",
+  updatedAt: "2026-09-17T10:00:00.000Z",
+  firstMessage: "Switch target",
+  lastMessage: null,
+  pendingApprovalCount: 0
+};
+
+const approval: CapabilityApproval = {
+  id: "approval-1",
+  runId: "run-1",
+  sessionId: "session-1",
+  jobId: "job-1",
+  status: "pending",
+  proposal: {
+    summary: "Move reports/final.pdf to Archive/final.pdf",
+    request: { storagePoolId: "pool-1", sourcePath: "reports/final.pdf", targetPath: "Archive/final.pdf" },
+    args: { command: "mkdir -p Archive && mv reports/final.pdf Archive/final.pdf" },
+    requiredSecrets: [{ name: "localPassword", label: "Local approval password", minLength: 8 }]
+  },
+  risk: "critical",
+  revision: 3,
+  requiresConfirmation: true,
+  expiresAt: "2026-09-17T10:15:00.000Z",
+  createdAt: "2026-09-17T10:00:00.000Z",
+  updatedAt: "2026-09-17T10:00:00.000Z",
+  client: { id: "client-1", name: "Pi", kind: "pi", tokenPrefix: "cyberos_mcp_example" },
+  run: {
+    id: "run-1",
+    capabilityId: "cyberos.files.mutate",
+    state: "waiting_approval",
+    subjectId: "client-1",
+    subjectKind: "pi",
+    input: {},
+    revision: 2,
+    createdAt: "2026-09-17T10:00:00.000Z"
+  }
+};
 
 function renderSessionPane(overrides: Partial<ComponentProps<typeof ChatPane>> = {}) {
-  const session = {
-    id: "session-1",
-    storagePoolId: "root-1",
-    currentPath: ".",
-    createdAt: "2026-09-17T10:00:00.000Z",
-    updatedAt: "2026-09-17T10:00:00.000Z",
-    firstMessage: "Switch target",
-    lastMessage: null,
-    pendingApprovalCount: 0
-  };
+  const session = defaultSession;
   const noop = () => undefined;
   return renderToStaticMarkup(createElement(ChatPane, {
     active: true,
@@ -65,11 +97,7 @@ function renderSessionPane(overrides: Partial<ComponentProps<typeof ChatPane>> =
 }
 
 function composerEvent(key = "Enter", shiftKey = false, isComposing = false) {
-  return {
-    key,
-    shiftKey,
-    nativeEvent: { isComposing } as ComposerKeyDownEvent["nativeEvent"]
-  } as ComposerKeyDownEvent;
+  return { key, shiftKey, nativeEvent: { isComposing } };
 }
 
 describe("shouldSubmitComposerMessage", () => {
@@ -125,7 +153,7 @@ describe("composerFeedbackState", () => {
         activeJobId: null,
         activeJobStatus: null,
         messageSubmitting: true,
-        status: "queued" as AppStatus
+        status: "queued"
       })
     ).toBe("sending");
   });
@@ -136,7 +164,7 @@ describe("composerFeedbackState", () => {
         activeJobId: "job-1",
         activeJobStatus: "queued",
         messageSubmitting: false,
-        status: "ready" as AppStatus
+        status: "ready"
       })
     ).toBe("queued");
     expect(
@@ -144,7 +172,7 @@ describe("composerFeedbackState", () => {
         activeJobId: "job-1",
         activeJobStatus: "running",
         messageSubmitting: false,
-        status: "ready" as AppStatus
+        status: "ready"
       })
     ).toBe("running");
     expect(
@@ -152,7 +180,7 @@ describe("composerFeedbackState", () => {
         activeJobId: "job-1",
         activeJobStatus: "running",
         messageSubmitting: false,
-        status: "reconnecting" as AppStatus
+        status: "reconnecting"
       })
     ).toBe("reconnecting");
   });
@@ -163,7 +191,7 @@ describe("composerFeedbackState", () => {
         activeJobId: null,
         activeJobStatus: null,
         messageSubmitting: false,
-        status: "queued" as AppStatus
+        status: "queued"
       })
     ).toBeNull();
   });
@@ -282,41 +310,15 @@ describe("ChatPane agent rail", () => {
     "keeps %s feedback in the existing footer with accessible delivery controls",
     async (state) => {
       await initI18n();
-      const noop = () => undefined;
-      const html = renderToStaticMarkup(createElement(ChatPane, {
-        active: true,
-        selectedRoot: undefined,
+      const html = renderSessionPane({
         activeSessionSummary: undefined,
         sessions: [],
-        activeSessionId: "session-1",
-        transcript: [],
-        transcriptPhase: "ready",
-        activeCapabilityApprovals: [],
         message: "Next instruction",
-        composerPath: null,
         status: state === "reconnecting" ? "reconnecting" : "ready",
-        locale: "en",
-        modelSettings: null,
         activeJobId: state === "idle" ? null : "job-1",
         activeJobStatus: state === "idle" ? null : state === "queued" ? "queued" : "running",
         messageSubmitting: state === "sending",
-        hasSession: true,
-        transcriptRef: createRef<HTMLDivElement>(),
-        onCreateAgent: noop,
-        onDeleteSession: noop,
-        onOpenSettings: noop,
-        onOpenNotifications: noop,
-        onRequestSystemPower: async () => true,
-        notificationUnreadCount: 0,
-        onSelectSession: noop,
-        onApproveCapability: noop,
-        onRejectCapability: noop,
-        onSubmitMessage: noop,
-        onMessageChange: noop,
-        onClearComposerPath: noop,
-        onCancelActiveJob: noop,
-        onOpenWorkspacePath: noop
-      }));
+      });
       const footer = html.slice(html.indexOf('<div class="composer-footer">'), html.indexOf('</form>'));
       expect(html).not.toContain('class="composer-toolbar"');
       expect(footer).toContain('id="composer-status"');
@@ -345,54 +347,14 @@ describe("ChatPane agent rail", () => {
 
   it("keeps the footer settings action immediate and accessible", async () => {
     await initI18n();
-    const session = {
-      id: "session-1",
-      storagePoolId: "root-1",
-      currentPath: ".",
-      createdAt: "2026-09-17T10:00:00.000Z",
-      updatedAt: "2026-09-17T10:00:00.000Z",
-      firstMessage: null,
-      lastMessage: null,
-      pendingApprovalCount: 2
-    };
-    const noop = () => undefined;
-    const html = renderToStaticMarkup(
-      createElement(ChatPane, {
-        active: true,
-        selectedRoot: undefined,
-        activeSessionSummary: session,
-        sessions: [session],
-        activeSessionId: session.id,
-        transcript: [],
-        transcriptPhase: "ready",
-        activeCapabilityApprovals: [],
-        message: "",
-        composerPath: null,
-        status: "ready",
-        locale: "en",
-        modelSettings: null,
-        activeJobId: null,
-        activeJobStatus: null,
-        messageSubmitting: false,
-        hasSession: true,
-        transcriptRef: createRef<HTMLDivElement>(),
-        onCreateAgent: noop,
-        onDeleteSession: noop,
-        onOpenSettings: noop,
-        onOpenNotifications: noop,
-        onRequestSystemPower: async () => true,
-        notificationUnreadCount: 3,
-        playbackEntry: createElement("button", { "data-testid": "playback-entry" }, "Now playing"),
-        onSelectSession: noop,
-        onApproveCapability: noop,
-        onRejectCapability: noop,
-        onSubmitMessage: noop,
-        onMessageChange: noop,
-        onClearComposerPath: noop,
-        onCancelActiveJob: noop,
-        onOpenWorkspacePath: noop
-      })
-    );
+    const session = { ...defaultSession, firstMessage: null, pendingApprovalCount: 2 };
+    const html = renderSessionPane({
+      activeSessionSummary: session,
+      sessions: [session],
+      message: "",
+      notificationUnreadCount: 3,
+      playbackEntry: createElement("button", { "data-testid": "playback-entry" }, "Now playing")
+    });
 
     expect(html).toContain('class="agent-brand-logo"');
     expect(html).toContain('class="chat-header app-titlebar"');
@@ -436,54 +398,16 @@ describe("ChatPane agent rail", () => {
     { phase: "error", initialDataLoading: true }
   ] as const)("holds the entire chat behind a skeleton while $phase and initialDataLoading=$initialDataLoading", async ({ phase, initialDataLoading }) => {
     await initI18n();
-    const session = {
-      id: "session-1",
-      storagePoolId: "root-1",
-      currentPath: ".",
-      createdAt: "2026-09-17T10:00:00.000Z",
-      updatedAt: "2026-09-17T10:00:00.000Z",
-      firstMessage: "Partially loaded session title",
-      lastMessage: null,
-      pendingApprovalCount: 0
-    };
-    const noop = () => undefined;
-    const html = renderToStaticMarkup(
-      createElement(ChatPane, {
-        active: true,
-        selectedRoot: undefined,
-        activeSessionSummary: session,
-        sessions: [session],
-        activeSessionId: session.id,
-        transcript: [{ id: "message-1", role: "user", content: "Partially loaded history", createdAt: session.createdAt, sequence: 1, turnSequence: 1 }],
-        transcriptPhase: phase,
-        initialDataLoading,
-        activeCapabilityApprovals: [],
-        message: "Preserved draft",
-        composerPath: null,
-        status: "loading",
-        locale: "en",
-        modelSettings: null,
-        activeJobId: null,
-        activeJobStatus: null,
-        messageSubmitting: false,
-        hasSession: true,
-        transcriptRef: createRef<HTMLDivElement>(),
-        onCreateAgent: noop,
-        onDeleteSession: noop,
-        onOpenSettings: noop,
-        onOpenNotifications: noop,
-        onRequestSystemPower: async () => true,
-        notificationUnreadCount: 0,
-        onSelectSession: noop,
-        onApproveCapability: noop,
-        onRejectCapability: noop,
-        onSubmitMessage: noop,
-        onMessageChange: noop,
-        onClearComposerPath: noop,
-        onCancelActiveJob: noop,
-        onOpenWorkspacePath: noop
-      })
-    );
+    const session = { ...defaultSession, firstMessage: "Partially loaded session title" };
+    const html = renderSessionPane({
+      activeSessionSummary: session,
+      sessions: [session],
+      activeSessionId: session.id,
+      transcript: [{ id: "message-1", role: "user", content: "Partially loaded history", createdAt: session.createdAt, sequence: 1, turnSequence: 1 }],
+      transcriptPhase: phase,
+      initialDataLoading,
+      status: "loading"
+    });
 
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain('class="transcript-skeleton" aria-hidden="true"');
@@ -539,75 +463,22 @@ describe("ChatPane agent rail", () => {
     expect(html).not.toMatch(/class="[^"]*\bempty-state\b[^"]*"/u);
   });
 
+  it("numbers only ordinary sessions and protects the voice session from deletion", async () => {
+    await initI18n();
+    const voice = { ...defaultSession, id: "voice", kind: "voice" as const, firstMessage: "Hidden voice message" };
+    const sessions = [voice, defaultSession];
+    const ordinaryHtml = renderSessionPane({ sessions });
+    expect(ordinaryHtml).not.toContain("Hidden voice message");
+    expect(ordinaryHtml).toContain('class="chat-header-index" aria-hidden="true">01</span>');
+    const voiceHtml = renderSessionPane({ sessions, activeSessionId: voice.id, activeSessionSummary: voice });
+    expect(voiceHtml).toContain("System voice session");
+    expect(voiceHtml).toMatch(/<button\b(?=[^>]*chat-delete-session-button)(?=[^>]*disabled="")[^>]*>/u);
+  });
+
   it("renders first-party capability approval provenance and revision", async () => {
     await initI18n();
-    const noop = () => undefined;
-    const html = renderToStaticMarkup(
-      createElement(ChatPane, {
-        active: true,
-        selectedRoot: undefined,
-        activeSessionSummary: undefined,
-        sessions: [],
-        activeSessionId: "",
-        transcript: [],
-        transcriptPhase: "ready",
-        activeCapabilityApprovals: [{
-          id: "approval-1",
-          runId: "run-1",
-          sessionId: "session-1",
-          jobId: "job-1",
-          status: "pending",
-          proposal: {
-            summary: "Move reports/final.pdf to Archive/final.pdf",
-            request: { storagePoolId: "pool-1", sourcePath: "reports/final.pdf", targetPath: "Archive/final.pdf" },
-            args: { command: "mkdir -p Archive && mv reports/final.pdf Archive/final.pdf" },
-            requiredSecrets: [{ name: "localPassword", label: "Local approval password", minLength: 8 }]
-          },
-          risk: "critical",
-          revision: 3,
-          requiresConfirmation: true,
-          expiresAt: "2026-09-17T10:15:00.000Z",
-          createdAt: "2026-09-17T10:00:00.000Z",
-          updatedAt: "2026-09-17T10:00:00.000Z",
-          client: { id: "client-1", name: "Pi", kind: "pi", tokenPrefix: "cyberos_mcp_example" },
-          run: {
-            id: "run-1",
-            capabilityId: "cyberos.files.mutate",
-            state: "waiting_approval",
-            subjectId: "client-1",
-            subjectKind: "pi",
-            input: {},
-            revision: 2,
-            createdAt: "2026-09-17T10:00:00.000Z"
-          }
-        }],
-        message: "",
-        composerPath: null,
-        status: "ready",
-        locale: "en",
-        modelSettings: null,
-        activeJobId: null,
-        activeJobStatus: null,
-        messageSubmitting: false,
-        hasSession: false,
-        transcriptRef: createRef<HTMLDivElement>(),
-        onCreateAgent: noop,
-        onDeleteSession: noop,
-        onOpenSettings: noop,
-        onOpenNotifications: noop,
-        onRequestSystemPower: async () => true,
-        notificationUnreadCount: 0,
-        onSelectSession: noop,
-        onApproveCapability: noop,
-        onRejectCapability: noop,
-        onSubmitMessage: noop,
-        onMessageChange: noop,
-        onClearComposerPath: noop,
-        onCancelActiveJob: noop,
-        onOpenWorkspacePath: noop
-      })
-    );
-
+    const html = renderSessionPane({ activeCapabilityApprovals: [approval], message: "", hasSession: false });
+    expect(html).toContain('data-capability-run="run-1"');
     expect(html).toContain("cyberos.files.mutate");
     expect(html).toContain("Pi (pi)");
     expect(html).toContain("reports/final.pdf -&gt; Archive/final.pdf");
@@ -618,5 +489,24 @@ describe("ChatPane agent rail", () => {
     expect(html).toContain("mkdir -p Archive &amp;&amp; mv reports/final.pdf Archive/final.pdf");
     expect(html).toContain("Local approval password");
     expect(html).not.toContain("local-secret-value");
+  });
+
+  it("keeps the confirmation checkbox exclusive to standard approvals", async () => {
+    await initI18n();
+    const renderDialog = (interaction: NonNullable<CapabilityApproval["interaction"]>) =>
+      renderToStaticMarkup(createElement(ApprovalDialog, {
+        approval: { ...approval, interaction },
+        onApproveCapability: () => undefined,
+        onClose: () => undefined
+      }));
+    const standard = renderDialog("approval");
+    expect(standard).toContain('class="approval-strong-confirmation"');
+    expect(standard).toContain("Approve capability");
+    const input = renderDialog("input_required");
+    expect(input).toContain('type="password"');
+    expect(input).toContain('minLength="8"');
+    expect(input).toContain(">Submit<");
+    expect(input).not.toContain("approval-strong-confirmation");
+    expect(input).not.toContain("Approve capability");
   });
 });

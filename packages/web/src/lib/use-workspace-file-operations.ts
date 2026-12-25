@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 当前工作区文件上下文、队列刷新回调和操作提示回调。
+ * [INPUT]: 当前工作区文件上下文、操作记录、队列刷新和操作提示回调。
  * [OUTPUT]: 重命名、删除、传输、批处理、解压与建目录操作。
  * [POS]: 工作区文件操作领域运行时边界，集中处理权限请求后的 API 编排。
  * [PROTOCOL]: Update this header, then check AGENTS.md
@@ -31,7 +31,7 @@ export interface WorkspaceFileOperationsOptions {
   selectedStoragePoolIdRef: { current: string };
   refreshCurrentFileListing: () => Promise<boolean>;
   refreshWorkQueues: () => Promise<void>;
-  setOperations: (updater: (current: FileOperation[]) => FileOperation[]) => void;
+  onOperation: (operation: FileOperation) => void;
   setSelectedFilePath: (path: string | null) => void;
   onStatus: (status: AppStatus) => void;
   onError: (message: string | null) => void;
@@ -50,59 +50,9 @@ export interface WorkspaceFileOperationsState {
   requestFolderCreate: (folderName: string) => Promise<void>;
 }
 
-export function useWorkspaceFileOperations({
-  selectedStoragePoolId,
-  selectedStoragePool,
-  currentPath,
-  selectedFilePath,
-  selectedStoragePoolIdRef,
-  refreshCurrentFileListing,
-  refreshWorkQueues,
-  setOperations,
-  setSelectedFilePath,
-  onStatus,
-  onError,
-  onSuccess,
-  translate
-}: WorkspaceFileOperationsOptions): WorkspaceFileOperationsState {
-  const contextRef = useRef({
-    selectedStoragePoolId,
-    selectedStoragePool,
-    currentPath,
-    selectedFilePath,
-    selectedStoragePoolIdRef,
-    refreshCurrentFileListing,
-    refreshWorkQueues,
-    setOperations,
-    setSelectedFilePath,
-    onStatus,
-    onError,
-    onSuccess,
-    translate
-  });
-
-  contextRef.current = {
-    selectedStoragePoolId,
-    selectedStoragePool,
-    currentPath,
-    selectedFilePath,
-    selectedStoragePoolIdRef,
-    refreshCurrentFileListing,
-    refreshWorkQueues,
-    setOperations,
-    setSelectedFilePath,
-    onStatus,
-    onError,
-    onSuccess,
-    translate
-  };
-
-  const addOperation = useCallback((operation: FileOperation) => {
-    contextRef.current.setOperations((current) => [
-      operation,
-      ...current.filter((item) => item.id !== operation.id)
-    ].slice(0, 100));
-  }, []);
+export function useWorkspaceFileOperations(options: WorkspaceFileOperationsOptions): WorkspaceFileOperationsState {
+  const contextRef = useRef(options);
+  contextRef.current = options;
 
   const refreshAfterMutation = useCallback(() => {
     const { refreshCurrentFileListing: refreshListing, refreshWorkQueues: refreshQueues, onError: reportError } = contextRef.current;
@@ -135,7 +85,7 @@ export function useWorkspaceFileOperations({
         );
         if (nextSelectedPath) context.setSelectedFilePath(nextSelectedPath);
       }
-      addOperation(result.operation);
+      contextRef.current.onOperation(result.operation);
       context.onSuccess(context.translate("notifications.operationSucceeded"));
       context.onStatus("ready");
       refreshAfterMutation();
@@ -144,7 +94,7 @@ export function useWorkspaceFileOperations({
       context.onError(toErrorMessage(error));
       throw error;
     }
-  }, [addOperation, refreshAfterMutation]);
+  }, [refreshAfterMutation]);
 
   const requestFileBatch = useCallback(async (
     batchEntries: FileEntry[],
@@ -207,7 +157,7 @@ export function useWorkspaceFileOperations({
         targetPath: joinNasPath(context.selectedStoragePool.path, targetPath)
       });
       if (context.selectedStoragePoolIdRef.current !== requestStoragePoolId) return;
-      addOperation(result.operation);
+      contextRef.current.onOperation(result.operation);
       context.onSuccess(context.translate("notifications.operationSucceeded"));
       context.onStatus("ready");
       refreshAfterMutation();
@@ -216,7 +166,7 @@ export function useWorkspaceFileOperations({
       context.onError(toErrorMessage(error));
       throw error;
     }
-  }, [addOperation, refreshAfterMutation, requestFileBatch]);
+  }, [refreshAfterMutation, requestFileBatch]);
 
   const cancelFileBatchRequest = useCallback(async (batchId: string) => {
     try {
@@ -241,7 +191,7 @@ export function useWorkspaceFileOperations({
         path: meta.path
       });
       if (context.selectedStoragePoolIdRef.current !== requestStoragePoolId) return;
-      addOperation(result.operation);
+      contextRef.current.onOperation(result.operation);
       await context.refreshCurrentFileListing();
       context.onStatus("ready");
     } catch (error: unknown) {
@@ -250,7 +200,7 @@ export function useWorkspaceFileOperations({
       context.onError(toErrorMessage(error));
       throw error;
     }
-  }, [addOperation]);
+  }, []);
 
   const requestFolderCreateAt = useCallback(async (input: {
     storagePoolId: string;
@@ -268,7 +218,7 @@ export function useWorkspaceFileOperations({
       });
       const refreshes: Promise<unknown>[] = [context.refreshWorkQueues()];
       if (context.selectedStoragePoolIdRef.current === input.storagePoolId) {
-        addOperation(result.operation);
+        contextRef.current.onOperation(result.operation);
         refreshes.push(context.refreshCurrentFileListing());
       }
       context.onSuccess(context.translate("notifications.operationSucceeded"));
@@ -281,7 +231,7 @@ export function useWorkspaceFileOperations({
       context.onError(toErrorMessage(error));
       throw error;
     }
-  }, [addOperation]);
+  }, []);
 
   const requestFolderCreate = useCallback(async (folderName: string) => {
     const context = contextRef.current;

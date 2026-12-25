@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖设置资源 API、设置表单转换和当前可见设置页面。
  * [OUTPUT]: 提供设置资源、草稿表单和可见页面轮询状态。
- * [POS]: 设置领域运行时边界，保存命令仍由 AppShell 编排。
+ * [POS]: 设置资源与草稿状态运行时，Docker 和虚拟机只持有可编辑表单。
  * [PROTOCOL]: Update this header, then check AGENTS.md
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -24,7 +24,6 @@ import {
   getVmSettings,
   type BluetoothStatus,
   type BuildInfo,
-  type DockerSettings,
   type DownloadSettings,
   type IndexerOverview,
   type IndexerSettings,
@@ -35,8 +34,7 @@ import {
   type PhotoProcessingSettings,
   type StatusScreenSettings,
   type StatusScreenSnapshot,
-  type SystemInfo,
-  type VmSettings
+  type SystemInfo
 } from "../api.js";
 import {
   defaultToolPolicyForm,
@@ -54,7 +52,7 @@ import {
   settingsSectionResources,
   shareInFlight,
   type SettingsResourceKey
-} from "../components/settings/settings-resources.js";
+} from "./settings-resources.js";
 import { toErrorMessage } from "./format.js";
 
 export function useSettingsRuntime(
@@ -67,8 +65,6 @@ export function useSettingsRuntime(
   const [readModelProviders] = useState(() => shareInFlight(getModelProviderSettings));
   const [modelSettings, setModelSettings] = useState<ModelProviderSettings | null>(null);
   const [initialModelSettingsLoading, setInitialModelSettingsLoading] = useState(true);
-  const [dockerSettings, setDockerSettings] = useState<DockerSettings | null>(null);
-  const [vmSettings, setVmSettings] = useState<VmSettings | null>(null);
   const [downloadSettings, setDownloadSettings] = useState<DownloadSettings | null>(null);
   const [indexerSettings, setIndexerSettings] = useState<IndexerSettings | null>(null);
   const [indexerStatus, setIndexerStatus] = useState<IndexerOverview | null>(null);
@@ -116,13 +112,11 @@ export function useSettingsRuntime(
         break;
       case "docker":
         void settingsResources.load(resource, getDockerSettings, (settings) => {
-          setDockerSettings(settings);
           setDockerSettingsForm(dockerSettingsToForm(settings));
         });
         break;
       case "vm":
         void settingsResources.load(resource, getVmSettings, (settings) => {
-          setVmSettings(settings);
           setVmSettingsForm(vmSettingsToForm(settings));
         });
         break;
@@ -162,6 +156,8 @@ export function useSettingsRuntime(
       case "bluetooth":
         void settingsResources.load(resource, getSystemBluetooth, setSettingsBluetooth);
         break;
+      default:
+        return resource satisfies never;
     }
   }, [readModelProviders, settingsResources]);
 
@@ -198,10 +194,6 @@ export function useSettingsRuntime(
     modelSettings,
     setModelSettings,
     initialModelSettingsLoading,
-    dockerSettings,
-    setDockerSettings,
-    vmSettings,
-    setVmSettings,
     downloadSettings,
     setDownloadSettings,
     indexerSettings,

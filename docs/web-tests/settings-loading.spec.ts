@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { fixtures } from "./fixtures";
-import { defaultToolPolicyForm } from "../../packages/web/src/config/settings";
+import { defaultToolPolicyForm, SETTINGS_SECTIONS } from "../../packages/web/src/config/settings";
 
 const provider = { providerName: "openai", baseUrl: null, model: "fixture-model", apiKeyConfigured: true, updatedAt: "2026-11-08T00:00:00.000Z" };
 const configurationPaths = ["/api/settings/model-provider", "/api/settings/agent-capability-policy", "/api/settings/docker", "/api/settings/vm"] as const;
@@ -17,16 +17,32 @@ async function section(page: Page, name: string | RegExp) {
   await page.locator(".settings-nav button").filter({ hasText: name }).click();
 }
 
+test("settings search survives switching between the mobile list and desktop dialog", async ({ page }) => {
+  await page.setViewportSize({ width: 1040, height: 800 });
+  await fixtures(page);
+  await page.goto("/#/app/settings");
+  const search = page.getByRole("textbox", { name: "Search settings" });
+  await search.fill("Docker");
+  await expect(page.locator(".settings-nav button")).toHaveText(["Docker"]);
+  await page.setViewportSize({ width: 1041, height: 800 });
+  await expect(page.locator('.settings-modal[role="dialog"]')).toBeVisible();
+  await expect(search).toHaveValue("Docker");
+  await page.setViewportSize({ width: 1040, height: 800 });
+  await expect(page.locator(".mobile-settings-page")).toBeVisible();
+  await expect(search).toHaveValue("Docker");
+  await expect(page.locator(".settings-nav button")).toHaveText(["Docker"]);
+});
+
 test("settings shell opens within 500ms while detail code and API are suspended", async ({ page }, info) => {
   await readyApp(page);
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  await page.route(/\/components\/settings\/Settings(?:Modal|Content)\.tsx(?:\?|$)/, async route => { await gate; await route.continue(); });
+  await page.route(/\/components\/settings\/SettingsOverviewPage\.tsx(?:\?|$)/, async route => { await gate; await route.continue(); });
   await page.route("**/api/settings/system-info", async route => { await gate; await route.fulfill({ json: { info: null } }); });
   try {
     await page.getByRole("button", { name: "System settings", exact: true }).click();
     await expect(page.locator(".settings-modal")).toBeVisible({ timeout: 500 });
-    await expect(page.locator(".settings-nav button")).toHaveCount(25);
+    await expect(page.locator(".settings-nav button")).toHaveCount(SETTINGS_SECTIONS.length);
     await page.screenshot({ path: info.outputPath("shell-pending-details.png") });
     await expect(page.getByRole("button", { name: "Close settings", exact: true })).toBeEnabled();
     const search = page.getByRole("textbox", { name: "Search settings" });
@@ -66,6 +82,35 @@ for (const [name, endpoint] of [["Model Providers", configurationPaths[0]], ["Pi
   });
 }
 
+test("System status screen saves its edited configuration without the timestamp or preview", async ({ page }) => {
+  await readyApp(page);
+  const endpoint = "/api/settings/status-screen";
+  const config = {
+    enabled: false, bus: "/dev/i2c-0", address: 0x3c, rotation: 0, brightness: 127, refreshIntervalMs: 2000,
+    pages: [{ id: "overview", title: "Overview", durationSeconds: 8, widgets: [{ id: "cpu", type: "cpu", enabled: true }] }]
+  };
+  const writes: { path: string; method: string; body: unknown }[] = [];
+  await page.route("**/api/system/status-screen/snapshot", route => route.fulfill({ json: { snapshot: null } }));
+  await page.route("**/api/settings/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "GET") writes.push({ path, method: request.method(), body: request.postDataJSON() });
+    if (path !== endpoint) return route.fallback();
+    return route.fulfill({ json: { settings: { ...config, enabled: writes.length > 0, updatedAt: provider.updatedAt } } });
+  });
+  await page.getByRole("button", { name: "System settings", exact: true }).click();
+  await section(page, /^System status screen$/);
+  const toggle = page.getByRole("switch", { name: "Enable status screen", exact: true });
+  await toggle.press("Space");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  const save = page.locator('.settings-content button[type="submit"]');
+  await save.click();
+  await expect.poll(() => writes.length).toBeGreaterThan(0);
+  await expect(save).toBeEnabled();
+  expect(writes).toEqual([{ path: endpoint, method: "PATCH", body: { ...config, enabled: true } }]);
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+});
+
 const pageReads = [
   ["Overview", ["/api/settings/system-info"]],
   ["Version", ["/api/system/build-info"]],
@@ -73,6 +118,7 @@ const pageReads = [
   ["Pi Agent", [configurationPaths[1]]],
   ["Docker", [configurationPaths[2]]],
   ["Virtual Machines", [configurationPaths[3]]],
+  ["System status screen", ["/api/settings/status-screen", "/api/system/status-screen/snapshot"]],
   ["Downloads", ["/api/settings/downloads"]],
   ["Indexer", ["/api/settings/indexer", "/api/indexer/status"]],
   ["Photos", ["/api/photos/settings", "/api/settings/photos", "/api/photos/status"]],
@@ -381,11 +427,13 @@ test("a completed operation from a closed opening never refreshes the new openin
   } finally { release(); }
 });
 
-test("detail-module failure leaves menu, local settings and close available", async ({ page }) => {
+test("detail-module failure leaves other detail pages, local settings and close available", async ({ page }) => {
   await readyApp(page);
-  await page.route(/\/components\/settings\/SettingsContent\.tsx(?:\?|$)/, route => route.abort("failed"));
+  await page.route(/\/components\/settings\/SettingsOverviewPage\.tsx(?:\?|$)/, route => route.abort("failed"));
   await page.getByRole("button", { name: "System settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Reload page", exact: true })).toBeVisible();
+  await section(page, /^Model Providers$/);
+  await expect(page.locator('input[placeholder="provider/model-name"]')).toHaveValue(provider.model);
   await section(page, /^Appearance$/);
   await expect(page.locator(".appearance-picker")).toBeVisible();
   await section(page, /^Files & Preview$/);

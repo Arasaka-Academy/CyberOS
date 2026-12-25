@@ -60,10 +60,7 @@
     grid-template-columns: minmax(0, 1fr) 28px;
   }
 
-  .docker-compose-environment-row > label {
-    grid-column: 1;
-  }
-
+  .docker-compose-environment-row > label,
   .docker-compose-environment-row > span {
     grid-column: 1;
   }
@@ -122,10 +119,7 @@
   .file-preview-backdrop,
   .file-preview-dialog,
   .file-row-action-menu,
-  .file-batch-toolbar {
-    animation: none;
-  }
-
+  .file-batch-toolbar,
   .storage-pool-spinner,
   .storage-pool-progress-track > span {
     animation: none;

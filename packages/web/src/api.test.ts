@@ -1,14 +1,13 @@
 /**
  * [INPUT]: 依赖 Web 请求接口与模拟浏览器传输。
- * [OUTPUT]: 验证请求契约、照片上传进度与错误传播。
- * [POS]: Web 请求边界的回归测试。
+ * [OUTPUT]: 验证文件预览、审批、上传、终端、下载、取消和错误传播契约。
+ * [POS]: 通过 Web API 兼容入口验证跨领域请求行为。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "./api.js";
-import { createTerminalTab, initializeTerminalTabs, type TerminalTabState } from "./api.js";
 
-const terminalState: TerminalTabState = {
+const terminalState: api.TerminalTabState = {
   initialized: true,
   tabs: [],
   activeTabId: null,
@@ -17,6 +16,103 @@ const terminalState: TerminalTabState = {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("public API request contracts", () => {
+  it("keeps the same encoded pool and path for search, inline content, downloads and video", async () => {
+    const path = "a +b/#1";
+    const query = "storagePoolId=pool%261&path=a+%2Bb%2F%231";
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ files: [], git: null }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.searchFiles("pool&1", path, "c+d");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/search?${query}&q=c%2Bd`);
+    expect(api.getFileBlobUrl("pool&1", path)).toBe(`/api/files/blob?${query}`);
+    expect(api.getFileDownloadUrl("pool&1", path)).toBe(`/api/files/blob?${query}&download=1`);
+    expect(api.getFileVideoUrl("pool&1", path)).toBe(`/api/files/video?${query}`);
+  });
+
+  it("unwraps file metadata but returns the text preview directly, with encoded paths and byte limits", async () => {
+    const path = "资料/a +b#.txt";
+    const meta = { path, name: "a +b#.txt", kind: "file", previewKind: "text" };
+    const preview = { path, content: "sample", truncated: false, maxBytes: 65536 };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ meta }))
+      .mockResolvedValueOnce(jsonResponse(preview))
+      .mockResolvedValueOnce(jsonResponse({ ...preview, maxBytes: 4, truncated: true, content: "samp" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.getFileMeta("pool&1", path)).resolves.toEqual(meta);
+    await expect(api.getTextPreview("pool&1", path)).resolves.toEqual(preview);
+    await expect(api.getTextPreview("pool&1", path, 4)).resolves.toMatchObject({ truncated: true, content: "samp" });
+    const query = "storagePoolId=pool%261&path=%E8%B5%84%E6%96%99%2Fa+%2Bb%23.txt";
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `/api/files/meta?${query}`,
+      `/api/files/text?${query}&maxBytes=65536`,
+      `/api/files/text?${query}&maxBytes=4`
+    ]);
+  });
+
+  it("forwards the original storage request signal and propagates cancellation", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const fetchMock = vi.fn().mockRejectedValue(controller.signal.reason);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.getIscsiSummary(controller.signal)).rejects.toBe(controller.signal.reason);
+    expect(fetchMock.mock.calls[0]?.[1].signal).toBe(controller.signal);
+  });
+
+  it("returns only storage pools for status and the full indexer overview for diagnostics", async () => {
+    const overview = { storagePools: [{ storagePoolId: "a/b" }], status: "ready" };
+    const fetchMock = vi.fn().mockImplementation(() => jsonResponse(overview));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.getIndexerStatus("a/b")).resolves.toEqual(overview.storagePools);
+    await expect(api.getIndexerOverview()).resolves.toEqual(overview);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/indexer/status?storagePoolId=a%2Fb",
+      "/api/indexer/status"
+    ]);
+  });
+
+  it("keeps notification server codes and uses the status text for non-JSON errors", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Unavailable", code: "NOT_READY" }), { status: 503 }))
+      .mockResolvedValueOnce(new Response("proxy error", { status: 502, statusText: "Bad Gateway" })));
+    await expect(api.getNotificationsSummary()).rejects.toMatchObject({ message: "Unavailable", statusCode: 503, code: "NOT_READY" });
+    await expect(api.getNotificationsSummary()).rejects.toMatchObject({ message: "Bad Gateway", statusCode: 502 });
+  });
+
+  it("accepts an empty response for a revision-checked alert deletion", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.deleteMonitoringAlertRule("rule/1", 3)).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith("/api/monitoring/alerts/rules/rule%2F1?expectedRevision=3", { method: "DELETE" });
+  });
+
+  it("keeps required input separate from approval decisions and preserves the revision", async () => {
+    const fetchMock = vi.fn().mockImplementation(() => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const approval = { id: "request/1", sessionId: "s", revision: 7, interaction: "input_required" } as const;
+    await api.decideCapabilityApproval(approval, "approved", { secretInput: { field: "fixture" } });
+    await api.decideCapabilityApproval(approval, "rejected");
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method, JSON.parse(init.body)])).toEqual([
+      ["/api/capability-approvals/request%2F1/input", "POST", { sessionId: "s", expectedRevision: 7, secretInput: { field: "fixture" } }],
+      ["/api/capability-approvals/request%2F1/decision", "POST", { sessionId: "s", expectedRevision: 7, decision: "rejected", confirmed: false }]
+    ]);
+  });
+
+  it("preserves Docker rollback details and rejects a successful update missing its result", async () => {
+    const input = { content: "{}", expectedRevision: "v1", restart: true, confirmed: true };
+    const result = { rollback: "succeeded", restarted: false };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Restart failed", result }), { status: 503 }))
+      .mockResolvedValueOnce(jsonResponse({})));
+    const failed = api.updateDockerDaemonConfig(input);
+    await expect(failed).rejects.toBeInstanceOf(api.DockerDaemonApiError);
+    await expect(failed).rejects.toMatchObject({ message: "Restart failed", statusCode: 503, result });
+    await expect(api.updateDockerDaemonConfig(input)).rejects.toMatchObject({ name: "DockerDaemonApiError", statusCode: 502 });
+  });
 });
 
 describe("photo upload requests", () => {
@@ -85,7 +181,7 @@ describe("terminal tab requests", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(terminalState));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(initializeTerminalTabs()).resolves.toEqual(terminalState);
+    await expect(api.initializeTerminalTabs()).resolves.toEqual(terminalState);
 
     expect(fetchMock).toHaveBeenCalledWith("/api/terminal/tabs/initialize", { method: "POST" });
   });
@@ -94,7 +190,7 @@ describe("terminal tab requests", () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(terminalState));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(createTerminalTab()).resolves.toEqual(terminalState);
+    await expect(api.createTerminalTab()).resolves.toEqual(terminalState);
 
     expect(fetchMock).toHaveBeenCalledWith("/api/terminal/tabs", { method: "POST" });
   });

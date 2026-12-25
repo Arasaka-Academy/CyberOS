@@ -1,11 +1,11 @@
 /**
- * [INPUT]: 依赖 React 静态渲染、国际化和设置页面组合。
+ * [INPUT]: 依赖 React 流式渲染、国际化和设置页面组合。
  * [OUTPUT]: 验证导航分组、领域页签和局部读取故障。
  * [POS]: 设置弹窗与内容组合的渲染契约测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { createElement, type ComponentProps } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   defaultToolPolicyForm,
@@ -17,7 +17,8 @@ import {
 import type { SystemInfo } from "../../api.js";
 import { i18n, initI18n } from "../../i18n/index.js";
 import { SettingsModal } from "./SettingsModal.js";
-import { SettingsContent } from "./SettingsContent.js";
+import { SettingsResourceStore } from "../../lib/settings-resources.js";
+import { SETTINGS_PAGES } from "./settings-pages.js";
 
 beforeAll(async () => {
   await initI18n();
@@ -25,8 +26,33 @@ beforeAll(async () => {
 });
 
 describe("SettingsModal", () => {
-  it("renders six ordered task-oriented groups", () => {
-    const html = renderSettings();
+  it("maps every section to a view and keeps local preferences immediately available", () => {
+    expect(Object.keys(SETTINGS_PAGES).sort()).toEqual(SETTINGS_SECTIONS.map(s => s.id).sort());
+    expect(SETTINGS_SECTIONS.filter(s => SETTINGS_PAGES[s.id].local).map(s => s.id)).toEqual(["appearance", "files"]);
+  });
+
+  it("holds back an unready form, then shows only its own error and retry action", async () => {
+    const resourceStates = new SettingsResourceStore(String).getSnapshot();
+    const loading = await renderSettings({ activeSection: "docker", resourceStates });
+    expect(loading).toContain('aria-busy="true"');
+    expect(loading).not.toContain("Enable Docker management");
+    const failed = await renderSettings({
+      activeSection: "docker",
+      resourceStates: {
+        ...resourceStates,
+        docker: { status: "error", error: "Docker offline" },
+        vm: { status: "error", error: "VM offline" }
+      }
+    });
+    expect(failed).toContain('data-settings-resource="docker"');
+    expect(failed).toContain("Docker offline");
+    expect(failed).toContain("Retry");
+    expect(failed).not.toContain("VM offline");
+    expect(failed).not.toContain("Enable Docker management");
+  });
+
+  it("renders six ordered task-oriented groups", async () => {
+    const html = await renderSettings();
     const navigation = html.match(/<nav class="settings-nav">[\s\S]*?<\/nav>/u)?.[0] ?? "";
     const groups = [...navigation.matchAll(/<section><h3>([^<]+)<\/h3>([\s\S]*?)<\/section>/gu)].map((match) => ({
       title: match[1]!.replaceAll("&amp;", "&"),
@@ -42,8 +68,8 @@ describe("SettingsModal", () => {
     ]);
   });
 
-  it("renders a title-only navigation and a header without persistent status labels", () => {
-    const html = renderSettings();
+  it("renders a title-only navigation and a header without persistent status labels", async () => {
+    const html = await renderSettings();
     const header = html.match(/<header\b[^>]*class="[^"]*\bsettings-content-header\b[^"]*"[^>]*>[\s\S]*?<\/header>/u)?.[0] ?? "";
     const navigation = html.match(/<nav class="settings-nav">[\s\S]*?<\/nav>/u)?.[0] ?? "";
 
@@ -56,8 +82,8 @@ describe("SettingsModal", () => {
     expect(navigation.match(/<button/gu)).toHaveLength(SETTINGS_SECTIONS.length);
   });
 
-  it("separates Pi Agent, MCP, and Skills in the AI navigation", () => {
-    const html = renderSettings({
+  it("separates Pi Agent, MCP, and Skills in the AI navigation", async () => {
+    const html = await renderSettings({
       activeSection: "pi-agent"
     });
 
@@ -67,8 +93,8 @@ describe("SettingsModal", () => {
     expect(html).not.toContain("Agent MCP");
   });
 
-  it("keeps language preferences without rendering a theme selector", () => {
-    const html = renderSettings({ activeSection: "appearance" });
+  it("keeps language preferences without rendering a theme selector", async () => {
+    const html = await renderSettings({ activeSection: "appearance" });
 
     expect(html).toContain("Interface language");
     expect(html).toContain('id="language-select"');
@@ -76,10 +102,10 @@ describe("SettingsModal", () => {
     expect(html).not.toContain("Interface theme");
   });
 
-  it("renders Docker enablement as a switch instead of a native checkbox control", () => {
-    const html = renderSettings({
+  it("renders Docker enablement as a switch instead of a native checkbox control", async () => {
+    const html = await renderSettings({
       activeSection: "docker",
-      dockerForm: { ...dockerSettingsToForm(null), enabled: true }
+      data: { dockerSettingsForm: { ...dockerSettingsToForm(null), enabled: true } }
     });
 
     expect(html).toContain("Enable Docker management");
@@ -87,10 +113,10 @@ describe("SettingsModal", () => {
     expect(html).toContain("hud-switch-track");
   });
 
-  it("renders virtual machine enablement in its own settings section", () => {
-    const html = renderSettings({
+  it("renders virtual machine enablement in its own settings section", async () => {
+    const html = await renderSettings({
       activeSection: "virtual-machines",
-      vmForm: { ...vmSettingsToForm(null), enabled: true }
+      data: { vmSettingsForm: { ...vmSettingsToForm(null), enabled: true } }
     });
 
     expect(html).toContain("Enable virtual machine management");
@@ -98,16 +124,16 @@ describe("SettingsModal", () => {
     expect(html).toContain("QEMU, KVM, and libvirt");
   });
 
-  it("includes sharing in the files and data settings navigation", () => {
-    const html = renderSettings({ activeSection: "shares" });
+  it("includes sharing in the files and data settings navigation", async () => {
+    const html = await renderSettings({ activeSection: "shares" });
 
     expect(html).toContain("Global publishing state and credentials");
     expect(html).toContain("Shares");
   });
 
-  it("moves hardware and runtime details into Overview without the Advanced section", () => {
-    const html = renderSettings({
-      systemInfo: systemInfoFixture()
+  it("moves hardware and runtime details into Overview without the Advanced section", async () => {
+    const html = await renderSettings({
+      data: { systemInfo: systemInfoFixture() }
     });
 
     expect(SETTINGS_SECTIONS.map((section) => section.id)).not.toContain("advanced");
@@ -125,14 +151,14 @@ describe("SettingsModal", () => {
     expect(html).toContain("/cyberos/state/cyberos.sqlite");
   });
 
-  it("keeps partial storage-read failures local without hiding the ready overview", () => {
+  it("keeps partial storage-read failures local without hiding the ready overview", async () => {
     const info = systemInfoFixture();
     info.storage.volumes.push({
       id: "pool-1", label: "Data pool", kind: "storage-pool", path: "/cyberos/data/pool-1", status: "error",
       blockSizeBytes: null, totalBytes: null, freeBytes: null, availableBytes: null, usedBytes: null,
       usedPercent: null, storagePoolId: "pool-1", error: "Storage mount unavailable"
     });
-    const html = renderSettings({ systemInfo: info, onResourceRetry: vi.fn() });
+    const html = await renderSettings({ data: { systemInfo: info } });
     expect(html).toContain("Data pool: Storage mount unavailable");
     expect(html).toContain('role="alert"');
     expect(html).toContain("Refresh");
@@ -215,58 +241,75 @@ function systemInfoFixture(): SystemInfo {
   };
 }
 
-function renderSettings(overrides: Partial<ComponentProps<typeof SettingsModal>> = {}): string {
-  const props: ComponentProps<typeof SettingsModal> = {
+type ModalProps = ComponentProps<typeof SettingsModal>;
+
+async function renderSettings({
+  data, ...overrides
+}: Partial<Omit<ModalProps, "data">> & { data?: Partial<ModalProps["data"]> } = {}): Promise<string> {
+  const resourceStates = new SettingsResourceStore(String).getSnapshot();
+  for (const state of Object.values(resourceStates)) state.status = "ready";
+  const props: ModalProps = {
     activeSection: "overview",
     activeSessionId: "",
-    form: modelSettingsToForm(null),
-    dockerForm: dockerSettingsToForm(null),
-    vmForm: vmSettingsToForm(null),
-    loading: false,
+    resourceStates,
+    saveError: null,
     saving: false,
-    dockerSettings: null,
-    vmSettings: null,
-    downloadSettings: null,
-    indexerSettings: null,
-    indexerStatus: null,
     storagePools: [],
-    photoSettings: null,
-    photoStatus: null,
-    photoProcessingSettings: null,
-    settings: null,
-    systemInfo: null,
-    buildInfo: null,
-    buildInfoError: null,
-    toolPolicyForm: defaultToolPolicyForm(),
-    languagePreference: "system",
-    previewFileSizeLimitBytes: 10 * 1024 * 1024,
-    networkSummary: null,
-    bluetoothStatus: null,
-    resolvedLocale: "en",
+    locale: "en",
+    data: {
+      modelSettingsForm: modelSettingsToForm(null),
+      dockerSettingsForm: dockerSettingsToForm(null),
+      vmSettingsForm: vmSettingsToForm(null),
+      toolPolicyForm: defaultToolPolicyForm(),
+      setModelSettingsForm: vi.fn(),
+      setDockerSettingsForm: vi.fn(),
+      setVmSettingsForm: vi.fn(),
+      setToolPolicyForm: vi.fn(),
+      setStatusScreenSettings: vi.fn(),
+      modelSettings: null,
+      downloadSettings: null,
+      indexerSettings: null,
+      indexerStatus: null,
+      photoSettings: null,
+      photoStatus: null,
+      photoProcessingSettings: null,
+      statusScreenSettings: null,
+      statusScreenSnapshot: null,
+      systemInfo: null,
+      buildInfo: null,
+      settingsNetwork: null,
+      settingsBluetooth: null,
+      ...data
+    },
+    actions: {
+      saveSettings: vi.fn(),
+      changeDownloadSettings: vi.fn(),
+      changeIndexerSettings: vi.fn(),
+      reindexRoot: vi.fn(),
+      changePhotoLibrarySettings: vi.fn(),
+      changePhotoProcessingSettings: vi.fn(),
+      handleCurrentSettingsWifiStatus: vi.fn(),
+      handleCurrentSettingsBluetoothStatus: vi.fn(),
+      refreshSettingsNetwork: vi.fn(),
+      notifySettingsSuccess: vi.fn(),
+      notifySettingsError: vi.fn()
+    },
+    preferences: {
+      languagePreference: "system",
+      previewFileSizeLimitBytes: 10 * 1024 * 1024,
+      changeLanguagePreference: vi.fn(),
+      changePreviewFileSizeLimit: vi.fn()
+    },
+    onRequestCreateFolder: vi.fn(),
+    onRequestSystemPower: vi.fn(),
+    onOpenVoiceSession: vi.fn(),
     onClose: vi.fn(),
-    onFormChange: vi.fn(),
-    onDockerFormChange: vi.fn(),
-    onVmFormChange: vi.fn(),
-    onDownloadSettingsChange: vi.fn(async () => undefined),
-    onIndexerSettingsChange: vi.fn(async () => undefined),
-    onIndexerReindex: vi.fn(async () => undefined),
-    onPhotoLibrarySettingsChange: vi.fn(async (input) => ({
-      ...input,
-      updatedAt: new Date(0).toISOString()
-    })),
-    onPhotoProcessingSettingsChange: vi.fn(async () => undefined),
-    onRequestCreateFolder: vi.fn(async () => undefined),
-    onToolPolicyFormChange: vi.fn(),
-    onLanguagePreferenceChange: vi.fn(),
-    onPreviewFileSizeLimitChange: vi.fn(),
-    onWifiStatus: vi.fn(),
-    onBluetoothStatus: vi.fn(),
-    onNetworkRefresh: vi.fn(async () => undefined),
-    onNotifySuccess: vi.fn(),
-    onNotifyError: vi.fn(),
     onSectionChange: vi.fn(),
-    onSubmit: vi.fn(),
+    onSectionVisible: vi.fn(),
+    onResourceRetry: vi.fn(),
     ...overrides
   };
-  return renderToStaticMarkup(createElement(SettingsModal, props)) + renderToStaticMarkup(createElement(SettingsContent, props));
+  const stream = await renderToReadableStream(createElement(SettingsModal, props));
+  await stream.allReady;
+  return new Response(stream).text();
 }

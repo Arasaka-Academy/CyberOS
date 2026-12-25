@@ -1,9 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { StorageSummary } from "../../api.js";
 import { i18n, initI18n } from "../../i18n/index.js";
-import { NetworkReadinessSummary, StorageHealthCharts } from "./SystemManagementPanel.js";
+import { NetworkReadinessSummary } from "./SystemNetworkManagementPanel.js";
+import { StoragePoolDetailsDialog } from "./StoragePoolDetailsDialog.js";
+import { StoragePoolCreateDialog } from "./StoragePoolCreateDialog.js";
+import { StorageHealthCharts } from "./StorageHealthCharts.js";
 
 beforeAll(async () => {
   await initI18n();
@@ -43,7 +46,7 @@ describe("NetworkReadinessSummary", () => {
   });
 });
 
-describe("StorageHealthCharts", () => {
+describe("storage dashboard", () => {
   const summary: StorageSummary = {
     collectedAt: "2026-10-29T00:00:00Z",
     status: "partial",
@@ -100,6 +103,30 @@ describe("StorageHealthCharts", () => {
     issues: []
   };
   const translate = (key: string, options?: Record<string, unknown>) => String(i18n.t(key as never, options));
+
+  const props = {
+    locale: "en" as const, onNotifyError: vi.fn(), onNotifySuccess: vi.fn(), onWorkQueuesChanged: vi.fn(), onClose: vi.fn()
+  };
+
+  it("keeps the create draft and requires a fresh disk erase confirmation", () => {
+    const html = renderToStaticMarkup(createElement(StoragePoolCreateDialog, {
+      ...props, summary, form: { name: "media-draft", raidLevel: "1", filesystem: "ext4", devices: [] },
+      setForm: vi.fn(), onSubmitStart: vi.fn()
+    }));
+    expect(html).toContain('value="media-draft"');
+    expect(html).toContain(i18n.t("workspace.management.storage.directApplyConfirmation"));
+    expect(html).toMatch(/<button[^>]+type="submit"[^>]+disabled=""/u);
+    expect(html).not.toContain('checked=""');
+  });
+
+  it.each([true, false])("respects pool removal capability %s without skipping confirmation", (canDeletePool) => {
+    const html = renderToStaticMarkup(createElement(StoragePoolDetailsDialog, {
+      ...props, selectedPool: summary.pools[0]!, canDeletePool, refreshSummary: vi.fn()
+    }));
+    expect(html.includes(i18n.t("workspace.management.storage.deleteUnavailable"))).toBe(!canDeletePool);
+    expect(html.includes(`>${i18n.t("workspace.management.storage.deletePool")}<`)).toBe(canDeletePool);
+    expect(html).not.toContain("storage-pool-delete-confirmation");
+  });
 
   it("renders capacity, SMART, and pool readiness as independent charts", () => {
     const html = renderToStaticMarkup(createElement(StorageHealthCharts, {

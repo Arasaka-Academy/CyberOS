@@ -2,15 +2,14 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
+import ts from "typescript";
 
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx"];
 const SOURCE_FILE_PATTERN = /\.(?:ts|tsx|js|jsx)$/u;
-const IMPORT_PATTERN = /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/gu;
-const DYNAMIC_IMPORT_PATTERN = /\bimport\(\s*["']([^"']+)["']\s*\)/gu;
 
 /**
  * [INPUT]: CyberOS Web source tree.
- * [OUTPUT]: Import-boundary violations for the staged feature/platform layout.
+ * [OUTPUT]: Feature, platform, data and configuration dependency violations.
  * [POS]: Architecture gate for the incremental frontend refactor.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -22,14 +21,14 @@ export async function findWebArchitectureViolations(sourceRoot = defaultSourceRo
 
   for (const file of files) {
     const owner = metadata.get(file);
-    if (!owner) continue;
+    if (owner.kind === "other") continue;
     const source = await readFile(file, "utf8");
-    for (const specifier of importSpecifiers(source)) {
+    for (const { fileName: specifier, pos } of ts.preProcessFile(source).importedFiles) {
       if (!specifier.startsWith(".")) continue;
       const target = await resolveSourceImport(file, specifier);
       if (!target) continue;
       const targetOwner = metadata.get(target) ?? classifyFile(sourceRoot, target);
-      const line = source.slice(0, source.indexOf(specifier)).split("\n").length;
+      const line = source.slice(0, pos).split("\n").length;
       if (owner.kind === "feature" && targetOwner.kind === "feature" && owner.domain !== targetOwner.domain) {
         violations.push({
           file,
@@ -46,6 +45,14 @@ export async function findWebArchitectureViolations(sourceRoot = defaultSourceRo
           message: "features cannot import App.tsx directly"
         });
       }
+      if (owner.kind === "model" && (isComponentPath(target) || isAppEntry(target))) {
+        violations.push({
+          file,
+          line,
+          rule: "model-ui-import",
+          message: "data and configuration cannot import App.tsx or UI components"
+        });
+      }
       if (owner.kind === "platform" && (targetOwner.kind === "feature" || isComponentPath(target))) {
         violations.push({
           file,
@@ -53,6 +60,17 @@ export async function findWebArchitectureViolations(sourceRoot = defaultSourceRo
           rule: "platform-ui-import",
           message: "platform modules cannot import feature or component implementation"
         });
+      }
+      if (owner.kind === "platform" && owner.domain === "api-client") {
+        const entry = path.relative(sourceRoot, target);
+        if (entry === "api.ts" || entry === "App.tsx") {
+          violations.push({
+            file,
+            line,
+            rule: "platform-api-entry",
+            message: `API clients cannot import ${entry} directly`
+          });
+        }
       }
     }
   }
@@ -89,6 +107,7 @@ function classifyFile(sourceRoot, file) {
   const relative = path.relative(sourceRoot, file).split(path.sep);
   if (relative[0] === "features" && relative[1]) return { kind: "feature", domain: relative[1] };
   if (relative[0] === "platform") return { kind: "platform", domain: relative[1] ?? null };
+  if (relative[0] === "lib" || relative[0] === "config") return { kind: "model", domain: null };
   return { kind: "other", domain: null };
 }
 
@@ -98,15 +117,6 @@ function isAppEntry(file) {
 
 function isComponentPath(file) {
   return file.split(path.sep).includes("components");
-}
-
-function importSpecifiers(source) {
-  const result = [];
-  for (const pattern of [IMPORT_PATTERN, DYNAMIC_IMPORT_PATTERN]) {
-    pattern.lastIndex = 0;
-    for (const match of source.matchAll(pattern)) result.push(match[1]);
-  }
-  return result;
 }
 
 async function resolveSourceImport(importer, specifier) {

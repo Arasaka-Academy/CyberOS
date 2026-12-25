@@ -36,10 +36,7 @@
 .workspace-stage[data-panel="network"],
 .workspace-stage[data-panel="monitoring"],
 .workspace-stage[data-panel="storage"],
-.workspace-stage[data-panel="shares"] {
-  grid-template-rows: minmax(0, 1fr);
-}
-
+.workspace-stage[data-panel="shares"],
 .workspace-stage[data-panel="terminal"] {
   grid-template-rows: minmax(0, 1fr);
 }

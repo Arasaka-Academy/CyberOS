@@ -1,3 +1,4 @@
+import { toErrorMessage } from "../../lib/format.js";
 import { Button as UiButton, Field, Input, Notice, SectionHeader } from "@cyberos/ui";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Check, KeyRound, LoaderCircle, Share2 } from "lucide-react";
@@ -46,7 +47,7 @@ export function SettingsSharesPage({
       })
       .catch((nextError: unknown) => {
         if (!active) return;
-        const message = errorMessage(nextError);
+        const message = toErrorMessage(nextError);
         setError(message);
         onNotifyError(message);
       });
@@ -67,7 +68,7 @@ export function SettingsSharesPage({
       window.dispatchEvent(new Event(SHARE_SETTINGS_CHANGED_EVENT));
       onNotifySuccess(t("settings.shares.publishingSaved"));
     } catch (nextError) {
-      const message = errorMessage(nextError);
+      const message = toErrorMessage(nextError);
       setError(message);
       onNotifyError(message);
     } finally {
@@ -98,7 +99,7 @@ export function SettingsSharesPage({
     } catch (nextError) {
       const message = errorStatus(nextError) === 409
         ? String(t("settings.shares.conflict"))
-        : errorMessage(nextError);
+        : toErrorMessage(nextError);
       setError(message);
       onNotifyError(message);
     } finally {
@@ -274,8 +275,4 @@ export function SettingsSharesContent({
 function errorStatus(error: unknown): number | null {
   const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
   return typeof statusCode === "number" ? statusCode : null;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

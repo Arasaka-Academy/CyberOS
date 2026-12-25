@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 Vite、Playwright 和下载设置与任务创建接口。
+ * [INPUT]: 依赖 Vite、Playwright、独立下载设置页和任务创建接口。
  * [OUTPUT]: 验证默认目标目录、设置保存和下载创建的浏览器行为。
  * [POS]: 下载设置浏览器验收；与任务列表验收共用下载面板。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -25,7 +25,7 @@ const defaults = {
 const harness = `
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { SettingsDownloadsPage } from '/src/components/settings/SettingsContent.tsx';
+import { SettingsDownloadsPage } from '/src/components/settings/SettingsDownloadsPage.tsx';
 import { HttpDownloaderPanel } from '/src/components/workspace/HttpDownloaderPanel.tsx';
 import { ModalPortal } from '/src/components/common/ModalPortal.tsx';
 import { TooltipLayer } from '/src/components/common/TooltipLayer.tsx';

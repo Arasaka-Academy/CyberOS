@@ -1,3 +1,4 @@
+import { toErrorMessage } from "../../lib/format.js";
 import { Button as UiButton, DescriptionList, DialogActions, DialogHeader, Field, Input, Textarea } from "@cyberos/ui";
 import { CustomSelect } from "../common/CustomSelect.js";
 import { ModalPortal } from "../common/ModalPortal.js";
@@ -92,7 +93,7 @@ export function DockerComposeAppDialog({
         setDirty(false);
       })
       .catch((nextError) => {
-        if (active) setError(errorMessage(nextError));
+        if (active) setError(toErrorMessage(nextError));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -231,7 +232,7 @@ export function DockerComposeAppDialog({
   function handleRequestError(nextError: unknown, mayBeComposeUnavailable = false) {
     if (mayBeComposeUnavailable && statusCode(nextError) === 503) setComposeUnavailable(true);
     if (detail && statusCode(nextError) === 409) setConflicted(true);
-    setError(errorMessage(nextError));
+    setError(toErrorMessage(nextError));
   }
 
   async function reload() {
@@ -246,7 +247,7 @@ export function DockerComposeAppDialog({
       setDirty(false);
       setConflicted(false);
     } catch (nextError) {
-      setError(errorMessage(nextError));
+      setError(toErrorMessage(nextError));
     } finally {
       setLoading(false);
     }
@@ -498,10 +499,6 @@ function statusCode(error: unknown): number | null {
   return typeof error === "object" && error !== null && "statusCode" in error && typeof error.statusCode === "number"
     ? error.statusCode
     : null;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function composeWarningLabel(warning: string, t: (key: string, options?: Record<string, unknown>) => unknown): string {

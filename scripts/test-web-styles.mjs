@@ -32,7 +32,7 @@ async function fixture(t, render, options = {}) {
   }));
   await page.route("**/__style_fixture__", route => route.fulfill({
     contentType: "text/html; charset=utf-8",
-    body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/src/${tv ? "tv/tv.css" : "styles.css"}"></head><body><main id="root" class="${tv ? "tv-library-shell" : "app-shell"}" style="display:block;height:100dvh;overflow:auto"></main><script type="module">
+    body: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/src/${tv ? "tv/tv.css" : "styles.css"}"></head><body><main id="root" class="${tv ? "tv-app tv-library-shell" : "app-shell"}" style="display:block;height:100dvh;overflow:auto"></main><script type="module">
       import RefreshRuntime from "/@react-refresh";
       RefreshRuntime.injectIntoGlobalHook(window);
       globalThis.window.$RefreshReg$ = () => {};
@@ -535,7 +535,7 @@ test("management icon actions share quiet surfaces and target sizes inside modal
   for (const { tv, width, size } of [
     { tv: false, width: 1440, size: 32 },
     { tv: false, width: 390, size: 44 },
-    { tv: true, width: 1920, size: 48 }
+    { tv: true, width: 1920, size: 64 }
   ]) {
     const page = await fixture(t, `
       const action = (state, key) => React.createElement(Button, {
@@ -606,10 +606,13 @@ test("Web and TV share menu surfaces and states while retaining TV target size",
       return [s.backgroundColor, s.borderTopColor, s.boxShadow, o.color, o.backgroundColor, o.borderLeftColor];
     });
     results.push(palette);
-    assert.equal(await page.getByRole("button", { name: "Library", exact: true }).evaluate(el => el.getBoundingClientRect().height), tv ? 48 : 40);
-    assert.equal(await page.getByRole("option").first().evaluate(el => el.getBoundingClientRect().height), tv ? 48 : 32);
+    assert.equal(await page.getByRole("button", { name: "Library", exact: true }).evaluate(el => el.getBoundingClientRect().height), tv ? 64 : 40);
+    assert.equal(await page.getByRole("option").first().evaluate(el => el.getBoundingClientRect().height), tv ? 64 : 32);
   }
-  assert.deepEqual(results[1], results[0]);
+  const comparablePalette = palette => palette.filter((_, index) => index !== 2);
+  assert.deepEqual(comparablePalette(results[1]), comparablePalette(results[0]));
+  assert.match(results[0][2], /4px 4px/);
+  assert.match(results[1][2], /6px 6px/);
   assert.notEqual(results[0][0], "rgba(0, 0, 0, 0)");
   assert.notEqual(results[0][2], "none");
 });
@@ -618,7 +621,7 @@ test("explicit compact fields share sizes across photo, network and playback con
   for (const { tv, width, height } of [
     { tv: false, width: 1440, height: 34 },
     { tv: false, width: 390, height: 44 },
-    { tv: true, width: 1920, height: 48 }
+    { tv: true, width: 1920, height: 64 }
   ]) {
     const page = await fixture(t, `
       const contexts = ["photo-sort-field", "photo-common-filters", "photo-condition-row", "system-wifi-toolbar", "playback-target-compact"];

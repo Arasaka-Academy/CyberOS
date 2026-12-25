@@ -188,12 +188,7 @@
 }
 
 .iscsi-field input,
-.iscsi-field textarea {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-}
-
+.iscsi-field textarea,
 .iscsi-field .custom-select {
   width: 100%;
   min-width: 0;

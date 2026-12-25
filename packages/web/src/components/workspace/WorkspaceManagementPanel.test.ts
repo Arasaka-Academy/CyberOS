@@ -1,19 +1,57 @@
+/**
+ * [INPUT]: 管理面板分类、容器与虚拟机状态。
+ * [OUTPUT]: 验证管理面板分发、状态展示和可用操作。
+ * [POS]: 工作区管理面板的渲染回归。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import type { DockerContainer, DockerContainerDetails, VmSummary } from "../../api.js";
+import type { DockerContainer, DockerContainerDetails, DockerOperation, VmSummary } from "../../api.js";
 import { i18n, initI18n } from "../../i18n/index.js";
 import { DockerComposeAppDialog } from "./DockerComposeAppDialog.js";
-import {
-  DockerContainerStatusIndicator,
-  DockerContainerDetailsDialog,
-  VmInstanceActions,
-  VmInstanceDetailsDialog
-} from "./WorkspaceManagementPanel.js";
+import { DockerContainerStatusIndicator } from "./DockerInventory.js";
+import { DockerContainerDetailsDialog } from "./DockerContainerDetails.js";
+import { VmInstanceActions, VmInstanceDetailsDialog } from "./VmInstanceDetails.js";
+import { WorkspacePanelHost } from "./WorkspacePanelHost.js";
+import { approvedConsoleOperation } from "./useDockerManagement.js";
+import { appendPressureSample } from "./docker-presentation.js";
 
 beforeAll(async () => {
   await initI18n();
   await i18n.changeLanguage("en");
+});
+
+describe("management panel routes", () => {
+  it.each(["docker", "virtualMachines", "network", "storage", "shares"] as const)("opens the %s dashboard in its initial loading state", async (panel) => {
+    const host = createElement(WorkspacePanelHost, {
+      panels: {
+        activePanel: panel, storagePools: [], selectedStoragePoolId: "", dockerOperations: [], vmOperations: [], locale: "en",
+        storageSummaryLoading: false, photoLibrarySettingsUpdatedAt: null, onSelectStoragePool: vi.fn(),
+        onOpenDownloadedDirectory: vi.fn(), onOpenPhotoSettings: vi.fn(), onWorkQueuesChanged: vi.fn(),
+        onNotifyError: vi.fn(), onNotifySuccess: vi.fn(), onNotifyWarning: vi.fn(), onOpenDeviceSettings: vi.fn()
+      },
+      keepTerminal: false, visible: true, onSelect: vi.fn(), children: null
+    });
+    const stream = await renderToReadableStream(host);
+    await stream.allReady;
+    await stream.cancel();
+    // The streamed response can contain both the Suspense fallback and the dashboard.
+    const html = renderToStaticMarkup(host);
+    expect(html).toContain(`<h2>${i18n.t(`workspace.management.${panel}.title`)}</h2>`);
+    expect(html).toMatch(/class="management-dashboard-container"[^>]*aria-busy="true"/u);
+    expect(html).not.toContain("data-panel-loading");
+  });
+});
+
+describe("Docker pressure samples", () => {
+  it("coalesces rapid refreshes and keeps the most recent 36 samples", () => {
+    const samples = Array.from({ length: 36 }, (_, i) => ({ timestamp: i * 1000, cpu: i, memory: null }));
+    const rapid = { timestamp: 35_999, cpu: 51, memory: null };
+    const later = { timestamp: 36_000, cpu: 52, memory: null };
+    expect(appendPressureSample(samples, rapid)).toEqual([...samples.slice(0, -1), rapid]);
+    expect(appendPressureSample(samples, later)).toEqual([...samples.slice(1), later]);
+  });
 });
 
 const runningDetails: DockerContainerDetails = {
@@ -42,6 +80,23 @@ const runningDetails: DockerContainerDetails = {
   workingDir: "/",
   labels: {}
 };
+
+describe("Docker console approval", () => {
+  it("only reuses an approved console request for the current container", () => {
+    const approved: DockerOperation = {
+      id: "console-1", action: "console", targetType: "console", targetId: runningDetails.id,
+      status: "approved", metadata: {}, createdAt: "2026-09-17T12:30:00Z", updatedAt: "2026-09-17T12:30:00Z"
+    };
+    const unrelated: DockerOperation[] = [
+      { ...approved, status: "proposed" },
+      { ...approved, status: "applied" },
+      { ...approved, action: "restart", targetType: "container" },
+      { ...approved, targetId: "other-container" }
+    ];
+    expect(approvedConsoleOperation(runningDetails, unrelated)).toBeNull();
+    expect(approvedConsoleOperation(runningDetails, [...unrelated, approved])).toBe(approved);
+  });
+});
 
 describe("DockerContainerStatusIndicator", () => {
   it.each([

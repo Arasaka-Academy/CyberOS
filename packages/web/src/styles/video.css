@@ -123,9 +123,7 @@
 .video-home-row {
   margin-bottom: 24px;
 }
-.video-detail {
-  min-width: 0;
-}
+.video-detail,
 .video-detail-main > div,
 .video-version,
 .video-collections {

@@ -5,11 +5,7 @@
   }
 }@media (max-width: 560px) {
 
-  .management-modal.storage-pool-details-modal {
-    width: 100%;
-    max-height: calc(100dvh - 20px);
-  }
-
+  .management-modal.storage-pool-details-modal,
   .management-modal.storage-disk-details-modal {
     width: 100%;
     max-height: calc(100dvh - 20px);

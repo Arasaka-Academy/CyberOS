@@ -134,10 +134,7 @@
   min-width: 0;
 }
 
-.docker-create-mount-source input {
-  width: 100%;
-}
-
+.docker-create-mount-source input,
 .docker-create-mount-source .custom-select {
   width: 100%;
 }

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 存储池列表、当前会话和工作区导航协作回调。
+ * [INPUT]: 存储池列表、当前会话、搜索契约和工作区导航协作回调。
  * [OUTPUT]: 文件浏览、搜索、路径导航和请求竞态状态。
  * [POS]: 工作区文件浏览领域边界，负责读取与搜索，不包含文件变更权限编排。
  * [PROTOCOL]: Update this header, then check AGENTS.md
@@ -18,11 +18,7 @@ import {
   type StoragePool
 } from "../api.js";
 import type { AppStatus } from "../config/status.js";
-import {
-  defaultWorkspaceSearchOptions,
-  hasWorkspaceSearchFilters,
-  type WorkspaceSearchOptions
-} from "../components/workspace/WorkspacePane.js";
+import { defaultWorkspaceSearchOptions, hasWorkspaceSearchFilters, type WorkspaceSearchOptions } from "./workspace-search.js";
 import { loadFileListingForView } from "./session.js";
 import { toErrorMessage } from "./format.js";
 import { workspaceParentPath } from "./chat-paths.js";

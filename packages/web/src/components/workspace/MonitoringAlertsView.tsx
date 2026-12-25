@@ -1,3 +1,5 @@
+import { toErrorMessage } from "../../lib/format.js";
+import { NumberField } from "../common/NumberField.js";
 import { Button as UiButton, DialogActions, DialogHeader, Field, Input } from "@cyberos/ui";
 import { CustomSelect } from "../common/CustomSelect.js";
 import { DatePicker } from "../common/DatePicker.js";
@@ -95,7 +97,7 @@ function RulesView() {
       setCatalog(nextCatalog);
       setError(null);
     } catch (nextError) {
-      if (requestId === refreshRequestId.current) setError(errorMessage(nextError));
+      if (requestId === refreshRequestId.current) setError(toErrorMessage(nextError));
     } finally {
       if (requestId === refreshRequestId.current) setLoading(false);
     }
@@ -184,7 +186,7 @@ function RulesView() {
       setError(String(t("workspace.monitoring.alerts.revisionConflict")));
       return;
     }
-    setError(errorMessage(error));
+    setError(toErrorMessage(error));
   }
 
   return (
@@ -288,10 +290,10 @@ function RuleEditor({ draft, selectorText, metrics, policies, busy, builtin, err
           <Field label={t("workspace.monitoring.alerts.fields.aggregation")}><CustomSelect value={draft.aggregation} onChange={(selectedValue) => onChange({ ...draft, aggregation: selectedValue as MonitoringAlertRuleInput["aggregation"] })} ariaLabel={t("workspace.monitoring.alerts.fields.aggregation")} options={["last", "avg", "min", "max"].map((item) => ({ value: item, label: item }))} /></Field>
           <Field label={t("workspace.monitoring.alerts.fields.window")}><CustomSelect value={String(draft.windowSeconds)} onChange={(selectedValue) => onChange({ ...draft, windowSeconds: Number(selectedValue) as MonitoringAlertRuleInput["windowSeconds"] })} ariaLabel={t("workspace.monitoring.alerts.fields.window")} options={[60, 300, 900, 1800, 3600].map((value) => ({ value: String(value), label: `${value / 60}m` }))} /></Field>
           <Field label={t("workspace.monitoring.alerts.fields.comparator")}><CustomSelect value={draft.comparator} onChange={(selectedValue) => onChange({ ...draft, comparator: selectedValue as MonitoringAlertRuleInput["comparator"] })} ariaLabel={t("workspace.monitoring.alerts.fields.comparator")} options={[">", ">=", "<", "<="].map((item) => ({ value: item, label: item }))} /></Field>
-          <NumberField label={String(t("workspace.monitoring.alerts.fields.triggerThreshold"))} value={draft.triggerThreshold} onChange={(value) => onChange({ ...draft, triggerThreshold: value })} />
-          <NumberField label={String(t("workspace.monitoring.alerts.fields.recoveryThreshold"))} value={draft.recoveryThreshold} onChange={(value) => onChange({ ...draft, recoveryThreshold: value })} />
-          <NumberField label={String(t("workspace.monitoring.alerts.fields.triggerDuration"))} value={draft.triggerDurationSeconds} min={0} max={86400} onChange={(value) => onChange({ ...draft, triggerDurationSeconds: value })} />
-          <NumberField label={String(t("workspace.monitoring.alerts.fields.recoveryDuration"))} value={draft.recoveryDurationSeconds} min={0} max={86400} onChange={(value) => onChange({ ...draft, recoveryDurationSeconds: value })} />
+          <NumberField step="any" label={String(t("workspace.monitoring.alerts.fields.triggerThreshold"))} value={draft.triggerThreshold} onChange={(value) => onChange({ ...draft, triggerThreshold: value })} />
+          <NumberField step="any" label={String(t("workspace.monitoring.alerts.fields.recoveryThreshold"))} value={draft.recoveryThreshold} onChange={(value) => onChange({ ...draft, recoveryThreshold: value })} />
+          <NumberField step="any" label={String(t("workspace.monitoring.alerts.fields.triggerDuration"))} value={draft.triggerDurationSeconds} min={0} max={86400} onChange={(value) => onChange({ ...draft, triggerDurationSeconds: value })} />
+          <NumberField step="any" label={String(t("workspace.monitoring.alerts.fields.recoveryDuration"))} value={draft.recoveryDurationSeconds} min={0} max={86400} onChange={(value) => onChange({ ...draft, recoveryDurationSeconds: value })} />
           <Field label={t("workspace.monitoring.alerts.fields.severity")}><CustomSelect value={draft.severity} onChange={(selectedValue) => onChange({ ...draft, severity: selectedValue as MonitoringAlertRuleInput["severity"] })} ariaLabel={t("workspace.monitoring.alerts.fields.severity")} options={[{ value: "warning", label: t("workspace.monitoring.alerts.severity.warning") }, { value: "critical", label: t("workspace.monitoring.alerts.severity.critical") }]} /></Field>
           <Field label={t("workspace.monitoring.alerts.fields.noData")}><CustomSelect value={draft.noDataPolicy} onChange={(selectedValue) => onChange({ ...draft, noDataPolicy: selectedValue as MonitoringAlertRuleInput["noDataPolicy"] })} ariaLabel={t("workspace.monitoring.alerts.fields.noData")} options={[{ value: "ignore", label: "ignore" }, { value: "firing", label: "firing" }]} /></Field>
           <Field className="span-2" label={t("workspace.monitoring.alerts.fields.policy")}><CustomSelect value={draft.escalationPolicyId ?? ""} onChange={(selectedValue) => onChange({ ...draft, escalationPolicyId: selectedValue || null })} ariaLabel={t("workspace.monitoring.alerts.fields.policy")} options={[{ value: "", label: t("workspace.monitoring.alerts.noPolicy") }, ...(policies.map((policy) => ({ value: policy.id, label: policy.name })))]} /></Field>
@@ -330,7 +332,7 @@ function IncidentsView({ locale }: { locale: SupportedLocale }) {
       setIncidents(nextIncidents);
       setError(null);
     } catch (nextError) {
-      if (requestId === refreshRequestId.current) setError(errorMessage(nextError));
+      if (requestId === refreshRequestId.current) setError(toErrorMessage(nextError));
     } finally {
       if (requestId === refreshRequestId.current) setLoading(false);
     }
@@ -349,7 +351,7 @@ function IncidentsView({ locale }: { locale: SupportedLocale }) {
       const nextDetail = await getMonitoringAlertIncident(incident.id);
       if (requestId === detailRequestId.current) setDetail(nextDetail);
     } catch (nextError) {
-      if (requestId === detailRequestId.current) setDetailError(errorMessage(nextError));
+      if (requestId === detailRequestId.current) setDetailError(toErrorMessage(nextError));
     } finally {
       if (requestId === detailRequestId.current) setDetailLoading(false);
     }
@@ -390,7 +392,7 @@ function IncidentsView({ locale }: { locale: SupportedLocale }) {
       setError(null);
       setDetailError(null);
     } catch (nextError) {
-      const message = errorMessage(nextError);
+      const message = toErrorMessage(nextError);
       setError(message);
       if (detailIncidentId.current === incident.id) setDetailError(message);
     } finally {
@@ -418,7 +420,7 @@ function IncidentsView({ locale }: { locale: SupportedLocale }) {
       }
       setError(null);
     } catch (nextError) {
-      setDetailError(errorMessage(nextError));
+      setDetailError(toErrorMessage(nextError));
     } finally {
       setBusyId(null);
     }
@@ -582,10 +584,6 @@ function localDateTime(value: Date): string {
   return new Date(value.getTime() - offsetMs).toISOString().slice(0, 16);
 }
 
-function NumberField({ label, value, min, max, onChange }: { label: string; value: number; min?: number; max?: number; onChange: (value: number) => void }) {
-  return <Field label={label}><Input type="number" step="any" value={value} min={min} max={max} onChange={(event) => onChange(Number(event.target.value))} /></Field>;
-}
-
 function LoadingState() {
   const { t } = useTranslation();
   return <div className="monitoring-alert-empty" role="status"><LoaderCircle className="is-spinning" size={20} /><span>{t("common.states.loading")}</span></div>;
@@ -598,10 +596,6 @@ function EmptyState({ text }: { text: string }) {
 function formatSelector(labels: Record<string, string>): string {
   const entries = Object.entries(labels);
   return entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(", ") : "-";
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isRevisionConflict(error: unknown): boolean {

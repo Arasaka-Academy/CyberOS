@@ -3,7 +3,7 @@
 
 成员列表
 AGENTS.md: 本目录成员与职责地图。
-agent-composer.ts: 提供 composeAgentMessage, hasActiveAgentTurn。
+agent-composer.ts: 输入状态、提交条件与消息投递模式。
 agent-job-state.test.ts: agent-job-state 的行为回归。
 agent-job-state.ts: 提供 ActiveAgentJobState, EMPTY_ACTIVE_AGENT_JOB, markActiveAgentJobRunning, markActiveAgentJobWaitingApproval。
 browser-audio-focus.test.ts: browser-audio-focus 的行为回归。
@@ -99,11 +99,25 @@ use-system-bluetooth-status.ts: 提供 useSystemBluetoothStatus。
 use-system-wifi-status.ts: 提供 useSystemWifiStatus。
 use-vod-player-polling.test.ts: 播放器轮询间隔策略的行为回归。
 use-vod-player-polling.ts: 工作区可见时的播放器状态轮询和轮询间隔策略。
-use-agent-session-runtime.ts: 聊天会话、Transcript、Agent job、消息投递与 SSE 运行时。
+use-vod-player-actions.test.ts: 播放器错误码、错误状态和上下文保留回归。
+use-vod-player-actions.ts: VOD 播放、控制、重试、音乐接管和错误状态动作。
+use-app-shell-runtime.ts: 应用壳层工作区导航、移动视图切换和分栏布局交互。
+use-app-lifecycle-sync.ts: 页面可见和网络恢复时的应用级会话、队列与通知同步监听。
+use-app-preferences.ts: 语言与文件预览大小偏好的状态、持久化和切换动作。
+use-settings-overlay-runtime.ts: 设置弹层生命周期、移动端路由同步和设置资源边界。
+use-settings-runtime.ts: 按可见分类读取资源、填充表单，隔离每轮设置并刷新状态屏快照。
+use-storage-summary-runtime.test.ts: 存储摘要到可用工作区存储池选项的派生回归。
+use-storage-summary-runtime.ts: 存储摘要初始加载、刷新和可用存储池派生运行时。
+use-agent-session-runtime.ts: 会话列表、切换、快照、通知跳转和订阅协调。
+use-settings-actions.ts: 按分类声明保存整页表单，处理下载、Indexer 和照片操作，保持每轮设置中的通知与网络回调稳定。
+use-work-queue-runtime.test.ts: 队列作用域、操作过滤与去重、历史上限以及批处理终态回归。
+use-work-queue-runtime.ts: 审批、文件批处理、文件操作、Docker/VM 操作队列，统一记录文件操作，负责去重刷新、竞态丢弃和批处理终态联动。
 use-workspace-file-browser.ts: 工作区文件池、路径导航、列表读取和搜索状态。
 use-workspace-file-operations.test.ts: 文件重命名路径映射的操作领域回归。
-use-workspace-file-operations.ts: 文件重命名、删除、传输、批处理、解压和建目录编排。
+use-workspace-file-operations.ts: 文件重命名、删除、传输、批处理、解压和建目录编排，向队列报告操作。
 use-workspace-file-preview.ts: 工作区文件元数据、文本预览和预览大小限制的加载边界。
+use-workspace-actions.test.ts: 工作区存储池过滤与编辑器保存状态回归。
+use-workspace-actions.ts: Capability 审批、文件回滚和编辑器保存后的工作区动作。
 video-api.ts: 提供 mediaRequest, getVideoHome, getVideoFilterOptions, getVideoDetail。
 video-progress.test.ts: video-progress 的行为回归。
 video-progress.ts: 提供 VIDEO_PROGRESS_STORAGE_PREFIX, VideoProgressIdentity, StoredVideoProgress, videoProgressStorageKey。
@@ -112,6 +126,21 @@ vm-create-form.ts: 提供 VmCreateForm, isArmVmArchitecture, initialVmCreateForm
 vod-player-status.test.ts: vod-player-status 的行为回归。
 vod-player-status.ts: 提供 acceptVodPlayerStatus。
 workspace-panel-settings.test.ts: workspace-panel-settings 的行为回归。
-workspace-panel-settings.ts: 提供 WORKSPACE_PANEL_STORAGE_KEY, WORKSPACE_PANEL_IDS, WorkspacePanelId, DEFAULT_WORKSPACE_PANEL。
+workspace-panel-settings.ts: 复用面板定义，读取和保存上次打开的工作区面板。
+workspace-search.ts: 文件浏览和筛选菜单共享的搜索选项、默认值与筛选判断。
+agent-session-stream.ts: 从快照游标订阅会话事件，隔离重连与过期响应。
+agent-session-stream.test.ts: 游标、事件去重与重连时序回归。
+use-agent-session-runtime.test.ts: 会话路径、加载与操作的回归测试。
+use-agent-turn.ts: 消息提交、取消、重试、活动任务与工具记录。
+browser-video.ts: 直放与按需 HLS 初始化、原生回退和卸载清理。
+browser-video.test.ts: 直放定位、播放错误、流切换和旧事件隔离。
+monitoring-stream.ts: 监控事件解析、序列检查与窗口合并。
+monitoring-stream.test.ts: 监控协议和独立生产者序列回归。
+use-monitoring-data.ts: 范围选择、并发快照请求、可见性和增量刷新。
+page-resume.ts: 可见页面恢复与重新联网的监听和清理。
+page-resume.test.ts: 隐藏与移除监听后的刷新约束。
+settings-resources.ts: 设置资源、读取轮次、请求复用、局部重试与快照。
+settings-resources.test.ts: 验证请求复用、重试和过期结果隔离。
+use-system-status.ts: Wi-Fi 和蓝牙事件订阅与重连状态。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

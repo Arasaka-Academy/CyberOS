@@ -1,21 +1,12 @@
-import type { SettingsSectionId } from "../../config/settings.js";
+/**
+ * [INPUT]: 设置分类注册表、当前打开轮次和异步请求。
+ * [OUTPUT]: 可见页面的资源列表、快照、局部重试和在途请求复用。
+ * [POS]: 仅管理资源生命周期，不导入设置页。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { SETTINGS_SECTIONS, settingsSection, type SettingsSectionId, type SettingsResourceKey } from "../config/settings-registry.js";
+export type { SettingsResourceKey } from "../config/settings-registry.js";
 
-const sectionResources = {
-  overview: ["systemInfo"],
-  "status-screen": ["statusScreenSettings", "statusScreenSnapshot"],
-  version: ["buildInfo"],
-  "model-providers": ["providers"],
-  "pi-agent": ["policy"],
-  docker: ["docker"],
-  "virtual-machines": ["vm"],
-  downloads: ["downloads"],
-  indexer: ["indexerSettings", "indexerStatus"],
-  photos: ["photoLibrary", "photoProcessing", "photoStatus"],
-  wireless: ["network"],
-  bluetooth: ["bluetooth"]
-} as const satisfies Partial<Record<SettingsSectionId, readonly string[]>>;
-
-export type SettingsResourceKey = (typeof sectionResources)[keyof typeof sectionResources][number];
 export interface SettingsResourceState {
   status: "idle" | "loading" | "ready" | "error";
   error: string | null;
@@ -23,11 +14,11 @@ export interface SettingsResourceState {
 export type SettingsResourceSnapshot = Record<SettingsResourceKey, SettingsResourceState>;
 
 export function settingsSectionResources(section: SettingsSectionId | null): readonly SettingsResourceKey[] {
-  return section && section in sectionResources ? sectionResources[section as keyof typeof sectionResources] : [];
+  return section ? settingsSection(section).resources : [];
 }
 
 function emptySnapshot(): SettingsResourceSnapshot {
-  return Object.fromEntries(Object.values(sectionResources).flat().map(key => [key, { status: "idle", error: null }])) as SettingsResourceSnapshot;
+  return Object.fromEntries(SETTINGS_SECTIONS.flatMap(section => section.resources.map(key => [key, { status: "idle", error: null }]))) as SettingsResourceSnapshot;
 }
 
 export class SettingsResourceStore {

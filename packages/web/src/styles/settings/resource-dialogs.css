@@ -78,10 +78,7 @@
     grid-template-columns: 34px minmax(0, 1fr) auto;
   }
 
-  .settings-resource-row > .settings-resource-status {
-    grid-column: 2;
-  }
-
+  .settings-resource-row > .settings-resource-status,
   .settings-resource-row > .settings-resource-actions {
     grid-column: 2;
   }

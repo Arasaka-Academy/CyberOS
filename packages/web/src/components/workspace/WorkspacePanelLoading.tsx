@@ -1,10 +1,16 @@
+/**
+ * [INPUT]: 当前面板及移动端视图快照。
+ * [OUTPUT]: 与目标面板对应的标题栏和加载骨架。
+ * [POS]: 工作区模块加载反馈，复用面板元数据。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 import { Button, Input, InputGroup } from "@cyberos/ui";
 import { Clock3, Database, LoaderCircle, Search, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { APP_REGISTRY } from "../../mobile/apps.js";
+import { workspaceApp } from "../../mobile/apps.js";
 import { useMobileNavigation } from "../../mobile/MobileNavigation.js";
 import { MusicLibrarySkeleton, type MusicDetail, type MusicLibraryView } from "../music/MusicLibrarySkeleton.js";
-import type { WorkspacePanelId } from "../../lib/workspace-panel-settings.js";
+import { WORKSPACE_PANEL_HEADERS, type WorkspacePanelId } from "../../config/workspace-panels.js";
 import { managementDashboardWidgetDefinitions, type ManagementDashboardId } from "../../lib/management-dashboard-layout.js";
 import { ManagementDashboardGrid, useManagementDashboard } from "./ManagementDashboard.js";
 import { PanelContentSkeleton } from "./ManagementSkeleton.js";
@@ -13,30 +19,13 @@ import { DownloadsInitialSkeleton, IscsiInitialSkeleton, PhotoQuerySkeleton, Pho
 import { TerminalStatusBar, TerminalToolbar } from "./terminal/TerminalControls.js";
 import "../nvr/nvr.css";
 
-const PANEL_LOADING_COPY = {
-  files: ["workspace.files", "workspace.filesManagementDescription"],
-  photos: ["workspace.photos.title", "workspace.photos.description"],
-  video: ["video.title", "video.subtitle"],
-  music: ["workspace.panels.music", "music.subtitle"],
-  terminal: ["workspace.terminal.title", "workspace.terminal.description"],
-  downloads: ["workspace.downloads.title", "workspace.downloads.description"],
-  monitoring: ["workspace.monitoring.title", "workspace.monitoring.description"],
-  nvr: ["nvr.title", "nvr.subtitle"],
-  docker: ["workspace.management.docker.title", "workspace.management.docker.description"],
-  virtualMachines: ["workspace.management.virtualMachines.title", "workspace.management.virtualMachines.description"],
-  network: ["workspace.management.network.title", "workspace.management.network.description"],
-  storage: ["workspace.management.storage.title", "workspace.management.storage.description"],
-  shares: ["workspace.management.shares.title", "workspace.management.shares.description"]
-} as const satisfies Record<WorkspacePanelId, readonly [string, string]>;
-
 export function WorkspacePanelLoading({ panel }: { panel: WorkspacePanelId }) {
   const { t } = useTranslation();
   const views = useMobileNavigation()?.views;
   const musicView = views?.get<MusicLibraryView>("music.view", "home") ?? "home";
   const musicDetail = views?.get<MusicDetail | null>("music.detail", null) ?? null;
-  const definition = APP_REGISTRY.find((item) => item.id === panel)!;
-  const Icon = panel === "storage" ? Database : definition.Icon;
-  const [titleKey, subtitleKey] = PANEL_LOADING_COPY[panel];
+  const Icon = panel === "storage" ? Database : workspaceApp(panel).Icon;
+  const [titleKey, subtitleKey] = WORKSPACE_PANEL_HEADERS[panel];
   const header = <PanelHeader
     className={panel === "photos" ? "photo-library-header" : panel === "downloads" ? "downloads-header" : panel === "terminal" ? "workspace-terminal-overview" : ""}
     icon={<Icon size={20} aria-hidden="true" />}

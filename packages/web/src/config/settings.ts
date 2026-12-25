@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖公共设置类型与界面翻译。
- * [OUTPUT]: 提供设置分类、表单默认值和逐项策略选项。
+ * [OUTPUT]: 复用分类注册表，提供本地化标题、表单默认值和逐项策略选项。
  * [POS]: 设置界面的配置边界；完全权限默认关闭。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -18,38 +18,9 @@ import type {
   AgentCapabilityPolicySettings
 } from "../api.js";
 
-export type SettingsSectionId =
-  | "overview"
-  | "status-screen"
-  | "notifications"
-  | "system-profile"
-  | "version"
-  | "model-providers"
-  | "audio"
-  | "pi-agent"
-  | "mcp"
-  | "skills"
-  | "wireless"
-  | "proxy"
-  | "tailscale"
-  | "bluetooth"
-  | "docker"
-  | "virtual-machines"
-  | "shares"
-  | "files"
-  | "indexer"
-  | "operations"
-  | "monitoring"
-  | "backup"
-  | "alerts"
-  | "photos"
-  | "media"
-  | "tv"
-  | "nvr"
-  | "downloads"
-  | "appearance";
+import { settingsSection, type SettingsGroupId, type SettingsSection } from "./settings-registry.js";
+export { SETTINGS_SECTIONS, type SettingsSectionId, type SettingsSection, type SettingsGroupId } from "./settings-registry.js";
 
-export type SettingsGroupId = "general" | "network" | "storage" | "media" | "ai" | "system";
 export type SettingsState = "ready" | "missing" | "loading";
 
 type Translate = TFunction<"translation">;
@@ -72,197 +43,9 @@ export interface VmSettingsFormState {
   updatedAt: string;
 }
 
-export interface SettingsSection {
-  id: SettingsSectionId;
-  group: SettingsGroupId;
-}
-
 export type ToolPolicyFormState = AgentCapabilityPolicySettings;
 
 export const AGENT_CAPABILITY_POLICY_OPTIONS: AgentCapabilityPolicyMode[] = ["auto", "approve", "confirm", "disabled"];
-
-export const SETTINGS_SECTIONS: SettingsSection[] = [
-  {
-    id: "overview",
-    group: "general"
-  },
-  {
-    id: "appearance",
-    group: "general"
-  },
-  {
-    id: "notifications",
-    group: "general"
-  },
-  {
-    id: "system-profile",
-    group: "general"
-  },
-  {
-    id: "version",
-    group: "general"
-  },
-  {
-    id: "wireless",
-    group: "network"
-  },
-  {
-    id: "bluetooth",
-    group: "network"
-  },
-  {
-    id: "proxy",
-    group: "network"
-  },
-  {
-    id: "tailscale",
-    group: "network"
-  },
-  {
-    id: "files",
-    group: "storage"
-  },
-  {
-    id: "indexer",
-    group: "storage"
-  },
-  {
-    id: "shares",
-    group: "storage"
-  },
-  {
-    id: "backup",
-    group: "storage"
-  },
-  {
-    id: "photos",
-    group: "media"
-  },
-  {
-    id: "media",
-    group: "media"
-  },
-  {
-    id: "tv",
-    group: "media"
-  },
-  {
-    id: "nvr",
-    group: "media"
-  },
-  {
-    id: "downloads",
-    group: "media"
-  },
-  {
-    id: "model-providers",
-    group: "ai"
-  },
-  {
-    id: "pi-agent",
-    group: "ai"
-  },
-  {
-    id: "mcp",
-    group: "ai"
-  },
-  {
-    id: "skills",
-    group: "ai"
-  },
-  {
-    id: "audio",
-    group: "ai"
-  },
-  {
-    id: "docker",
-    group: "system"
-  },
-  {
-    id: "virtual-machines",
-    group: "system"
-  },
-  {
-    id: "monitoring",
-    group: "system"
-  },
-  {
-    id: "alerts",
-    group: "system"
-  },
-  {
-    id: "operations",
-    group: "system"
-  },
-  {
-    id: "status-screen",
-    group: "system"
-  }
-];
-
-const SECTION_TITLE_KEYS = {
-  notifications: "browserNotifications.sectionTitle",
-  overview: "settings.sections.overview.title",
-  "status-screen": "settings.statusScreen.title",
-  "system-profile": "settings.sections.systemProfile.title",
-  version: "settings.sections.version.title",
-  "model-providers": "settings.sections.modelProviders.title",
-  audio: "settings.sections.audio.title",
-  "pi-agent": "settings.sections.piAgent.title",
-  mcp: "settings.sections.mcp.title",
-  skills: "settings.sections.skills.title",
-  wireless: "settings.sections.wireless.title",
-  proxy: "settings.sections.proxy.title",
-  tailscale: "settings.sections.tailscale.title",
-  bluetooth: "settings.sections.bluetooth.title",
-  docker: "settings.sections.docker.title",
-  "virtual-machines": "settings.sections.virtualMachines.title",
-  shares: "settings.sections.shares.title",
-  files: "settings.sections.files.title",
-  indexer: "settings.sections.indexer.title",
-  operations: "settings.sections.operations.title",
-  monitoring: "settings.sections.monitoring.title",
-  backup: "settings.sections.backup.title",
-  alerts: "settings.sections.alerts.title",
-  photos: "settings.sections.photos.title",
-  media: "settings.sections.media.title",
-  tv: "tvIdle.title",
-  nvr: "settings.sections.nvr.title",
-  downloads: "settings.sections.downloads.title",
-  appearance: "settings.sections.appearance.title"
-} as const satisfies Record<SettingsSectionId, string>;
-
-const SECTION_DESCRIPTION_KEYS = {
-  notifications: "browserNotifications.sectionDescription",
-  overview: "settings.sections.overview.description",
-  "status-screen": "settings.statusScreen.description",
-  "system-profile": "settings.sections.systemProfile.description",
-  version: "settings.sections.version.description",
-  "model-providers": "settings.sections.modelProviders.description",
-  audio: "settings.sections.audio.description",
-  "pi-agent": "settings.sections.piAgent.description",
-  mcp: "settings.sections.mcp.description",
-  skills: "settings.sections.skills.description",
-  wireless: "settings.sections.wireless.description",
-  proxy: "settings.sections.proxy.description",
-  tailscale: "settings.sections.tailscale.description",
-  bluetooth: "settings.sections.bluetooth.description",
-  docker: "settings.sections.docker.description",
-  "virtual-machines": "settings.sections.virtualMachines.description",
-  shares: "settings.sections.shares.description",
-  files: "settings.sections.files.description",
-  indexer: "settings.sections.indexer.description",
-  operations: "settings.sections.operations.description",
-  monitoring: "settings.sections.monitoring.description",
-  backup: "settings.sections.backup.description",
-  alerts: "settings.sections.alerts.description",
-  photos: "settings.sections.photos.description",
-  media: "settings.sections.media.description",
-  tv: "tvIdle.description",
-  nvr: "settings.sections.nvr.description",
-  downloads: "settings.sections.downloads.description",
-  appearance: "settings.sections.appearance.description"
-} as const satisfies Record<SettingsSectionId, string>;
 
 const GROUP_LABEL_KEYS = {
   general: "settings.groups.general",
@@ -302,11 +85,11 @@ export function settingsGroupLabel(group: SettingsGroupId, t: Translate): string
 }
 
 export function settingsSectionTitle(section: SettingsSection, t: Translate): string {
-  return t(SECTION_TITLE_KEYS[section.id]);
+  return t(settingsSection(section.id).titleKey);
 }
 
 export function settingsSectionDescription(section: SettingsSection, t: Translate): string {
-  return t(SECTION_DESCRIPTION_KEYS[section.id]);
+  return t(settingsSection(section.id).descriptionKey);
 }
 
 export function settingsSectionState(

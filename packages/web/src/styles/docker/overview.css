@@ -6,10 +6,7 @@
   min-width: 0;
 }
 
-.docker-pressure-section {
-  grid-column: 1 / -1;
-}
-
+.docker-pressure-section,
 .docker-compose-section {
   grid-column: 1 / -1;
 }

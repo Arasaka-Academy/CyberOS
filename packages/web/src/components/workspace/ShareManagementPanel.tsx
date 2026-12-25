@@ -1,3 +1,4 @@
+import { toErrorMessage } from "../../lib/format.js";
 import { Button as UiButton, DescriptionList, DialogActions, DialogHeader, EmptyState, Field, Input, Notice, Section, StatusBadge } from "@cyberos/ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -50,7 +51,7 @@ export function ShareManagementPanel({ storagePools, locale, onWorkQueuesChanged
       setSummary(nextSummary);
       setError(null);
     } catch (nextError) {
-      const message = errorMessage(nextError);
+      const message = toErrorMessage(nextError);
       setError(message);
       onNotifyError(message);
     } finally {
@@ -108,15 +109,15 @@ export function ShareManagementPanel({ storagePools, locale, onWorkQueuesChanged
       try {
         setSummary(await getShareSummary());
       } catch (nextError) {
-        setError(errorMessage(nextError));
-        onNotifyError(errorMessage(nextError));
+        setError(toErrorMessage(nextError));
+        onNotifyError(toErrorMessage(nextError));
       }
-      void Promise.resolve().then(onWorkQueuesChanged).catch((nextError: unknown) => onNotifyError(errorMessage(nextError)));
+      void Promise.resolve().then(onWorkQueuesChanged).catch((nextError: unknown) => onNotifyError(toErrorMessage(nextError)));
       window.dispatchEvent(new Event(SHARE_SETTINGS_CHANGED_EVENT));
       setDialog(null);
     } catch (nextError) {
       const message = nextError instanceof Error && "statusCode" in nextError && nextError.statusCode === 409
-        ? t("workspace.management.shares.conflict") : errorMessage(nextError);
+        ? t("workspace.management.shares.conflict") : toErrorMessage(nextError);
       setDialogError(message);
       setError(message);
       onNotifyError(message);
@@ -277,7 +278,6 @@ function connectionIdentifier(share: ShareDefinitionFormState, protocol: SharePr
   }
 }
 function protocolIcon(protocol: ShareProtocol, size: number) { const Icon = PROTOCOL_ICONS[protocol]; return <Icon size={size} aria-hidden="true" />; }
-function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 export function shareStatusTone(summary: ShareSummary | null, loading: boolean, error: string | null): StatusTone {
   if (loading) {
     return "neutral";

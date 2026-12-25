@@ -102,10 +102,7 @@
     max-height: calc(100dvh - 16px);
   }
 
-  .share-add-form-body {
-    padding: 14px;
-  }
-
+  .share-add-form-body,
   .share-protocol-modal > .ui-dialog-header,
   .share-add-form-actions {
     padding: 14px;
