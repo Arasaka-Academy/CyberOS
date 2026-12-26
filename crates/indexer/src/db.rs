@@ -1,8 +1,11 @@
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
+};
 use serde::Deserialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -1051,13 +1054,70 @@ impl Db {
                  (SELECT id FROM media_titles WHERE source_id = ?)",
                 [&task.source_id],
             ).map_err(IndexerError::database)?;
+            const PREFETCH_CHUNK_SIZE: usize = 400;
+            let title_paths = entries
+                .iter()
+                .map(|entry| entry.title.source_path.clone())
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let mut title_ids = HashMap::with_capacity(title_paths.len());
+            for paths in title_paths.chunks(PREFETCH_CHUNK_SIZE) {
+                let placeholders = std::iter::repeat_n("?", paths.len())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let mut statement = transaction
+                    .prepare(&format!(
+                        "SELECT source_path,id FROM media_titles WHERE source_id = ? AND source_path IN ({placeholders})"
+                    ))
+                    .map_err(IndexerError::database)?;
+                let mut values = Vec::with_capacity(paths.len() + 1);
+                values.push(task.source_id.clone());
+                values.extend(paths.iter().cloned());
+                for row in statement
+                    .query_map(params_from_iter(values), |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .map_err(IndexerError::database)?
+                {
+                    let (path, id) = row.map_err(IndexerError::database)?;
+                    title_ids.insert(path, id);
+                }
+            }
+            let file_paths = entries
+                .iter()
+                .map(|entry| entry.file.relative_path.clone())
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let mut file_ids = HashMap::with_capacity(file_paths.len());
+            for paths in file_paths.chunks(PREFETCH_CHUNK_SIZE) {
+                let placeholders = std::iter::repeat_n("?", paths.len())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let mut statement = transaction
+                    .prepare(&format!(
+                        "SELECT relative_path,id FROM media_files WHERE source_id = ? AND relative_path IN ({placeholders})"
+                    ))
+                    .map_err(IndexerError::database)?;
+                let mut values = Vec::with_capacity(paths.len() + 1);
+                values.push(task.source_id.clone());
+                values.extend(paths.iter().cloned());
+                for row in statement
+                    .query_map(params_from_iter(values), |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .map_err(IndexerError::database)?
+                {
+                    let (path, id) = row.map_err(IndexerError::database)?;
+                    file_ids.insert(path, id);
+                }
+            }
             let now = now_iso();
             for entry in &entries {
-                let title_id = transaction.query_row(
-                    "SELECT id FROM media_titles WHERE source_id = ? AND source_path = ?",
-                    params![task.source_id, entry.title.source_path],
-                    |row| row.get::<_, String>(0),
-                ).optional().map_err(IndexerError::database)?
+                let title_id = title_ids
+                    .get(&entry.title.source_path)
+                    .cloned()
                     .unwrap_or_else(|| Uuid::new_v4().to_string());
                 transaction.execute(
                     "INSERT INTO media_titles (
@@ -1086,6 +1146,7 @@ impl Db {
                         task.generation, now, now
                     ],
                 ).map_err(IndexerError::database)?;
+                title_ids.insert(entry.title.source_path.clone(), title_id.clone());
 
                 transaction.execute(
                     "UPDATE media_titles SET
@@ -1145,11 +1206,9 @@ impl Db {
                     episode_id = Some(ep_id);
                 }
 
-                let file_id = transaction.query_row(
-                    "SELECT id FROM media_files WHERE source_id = ? AND relative_path = ?",
-                    params![task.source_id, entry.file.relative_path],
-                    |row| row.get::<_, String>(0),
-                ).optional().map_err(IndexerError::database)?
+                let file_id = file_ids
+                    .get(&entry.file.relative_path)
+                    .cloned()
                     .unwrap_or_else(|| Uuid::new_v4().to_string());
                 transaction.execute(
                     "INSERT INTO media_files (
@@ -1172,6 +1231,7 @@ impl Db {
                         entry.file.audio_codec, task.generation, now, now
                     ],
                 ).map_err(IndexerError::database)?;
+                file_ids.insert(entry.file.relative_path.clone(), file_id);
 
                 for artwork in &entry.artwork {
                     let owner_season = artwork.for_season.then(|| season_id.clone()).flatten();
