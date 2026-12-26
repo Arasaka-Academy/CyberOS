@@ -22,7 +22,7 @@ interface CorpusRow {
 export interface PhotosSearchCorpus {
   rows: Map<string, CorpusRow>;
   keywords: Map<string, { value: string; normalized: string }[]>;
-  vectorIdsTable: string;
+  vectorIds: string;
   assetsByCache: Map<number, string[]>;
   metadataIndex: PhotosMetadataIndexStatus;
   searchCounts: { indexed: number; total: number };
@@ -84,14 +84,9 @@ export class PhotosSearchCorpusCache {
       values.push({ value: row.value, normalized: row.normalized });
       keywords.set(row.id, values);
     }
-    const sortedVectorIds = [...vectorIds].sort((a, b) => a - b);
-    if (bytes + sortedVectorIds.length * 8 > this.maxBytes) return undefined;
-    const vectorIdsTable = "cyberos_photos_search_vector_ids";
-    db.exec(`CREATE TEMP TABLE IF NOT EXISTS ${vectorIdsTable} (cache_id INTEGER PRIMARY KEY)`);
-    db.exec(`DELETE FROM temp.${vectorIdsTable}`);
-    const insertVectorId = db.prepare(`INSERT INTO temp.${vectorIdsTable}(cache_id) VALUES (?)`);
-    db.transaction(() => { for (const cacheId of sortedVectorIds) insertVectorId.run(cacheId); })();
-    this.corpus = { rows, keywords, vectorIdsTable, assetsByCache, searchCounts: { indexed: semanticIndexed, total: semanticTotal },
+    const ids = JSON.stringify([...vectorIds].sort((a, b) => a - b));
+    if (bytes + ids.length * 2 > this.maxBytes) return undefined;
+    this.corpus = { rows, keywords, vectorIds: ids, assetsByCache, searchCounts: { indexed: semanticIndexed, total: semanticTotal },
       metadataIndex: { schemaVersion: PHOTOS_METADATA_SCHEMA_VERSION, total: rows.size, indexed, partial, pending: rows.size - indexed } };
     this.corpus.allFacets = photosCorpusFacets(this.corpus, [...rows.keys()]);
     return this.corpus;
