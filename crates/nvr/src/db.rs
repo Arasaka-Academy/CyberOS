@@ -80,10 +80,14 @@ impl Db {
             .collect()
     }
     pub fn device(&self, id: &str) -> Result<NvrDevice> {
-        self.devices()?
-            .into_iter()
-            .find(|d| d.id == id)
-            .ok_or_else(Error::not_found)
+        let document = self
+            .lock()?
+            .query_row("SELECT document FROM nvr_devices WHERE id=?1", [id], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .ok_or_else(Error::not_found)?;
+        decode(document)
     }
     pub fn add(&self, device: &NvrDevice) -> Result<()> {
         let mut conn = self.lock()?;
