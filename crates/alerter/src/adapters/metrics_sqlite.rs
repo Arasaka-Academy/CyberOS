@@ -128,26 +128,40 @@ fn evaluate_series(
     cadence: Duration,
 ) -> Result<Option<f64>, AlerterError> {
     let start_ms = now_ms.saturating_sub(duration_ms(rule.window));
+    let stale_after = duration_ms(cadence).saturating_mul(2);
+
+    if rule.transform == MetricTransform::Value {
+        let freshness_start_ms = now_ms.saturating_sub(stale_after).min(start_ms);
+        let mut statement = connection.prepare(
+            "SELECT timestamp_ms, value FROM metric_samples_raw \
+             WHERE series_id = ? AND timestamp_ms >= ? AND timestamp_ms <= ? ORDER BY timestamp_ms",
+        )?;
+        let points = statement
+            .query_map(params![series_id, freshness_start_ms, now_ms], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let Some((latest_timestamp, latest_value)) = points.last().copied() else {
+            return Ok(None);
+        };
+        if now_ms.saturating_sub(latest_timestamp) > stale_after {
+            return Ok(None);
+        }
+        if rule.metric == "cyberos_monitor_last_sample_timestamp_seconds" {
+            return Ok(Some((now_ms as f64 / 1000.0 - latest_value).max(0.0)));
+        }
+        let window_start = points.partition_point(|(timestamp, _)| *timestamp < start_ms);
+        return Ok(aggregate(&points[window_start..], rule.aggregation));
+    }
+
     let latest_timestamp: Option<i64> = connection
         .query_row(
             "SELECT MAX(timestamp_ms) FROM metric_samples_raw WHERE series_id = ? AND timestamp_ms <= ?",
             params![series_id, now_ms],
             |row| row.get(0),
         )?;
-    let stale_after = duration_ms(cadence).saturating_mul(2);
     if latest_timestamp.is_none_or(|timestamp| now_ms.saturating_sub(timestamp) > stale_after) {
         return Ok(None);
-    }
-
-    if rule.metric == "cyberos_monitor_last_sample_timestamp_seconds" {
-        let latest: Option<f64> = connection
-            .query_row(
-                "SELECT value FROM metric_samples_raw WHERE series_id = ? AND timestamp_ms <= ? ORDER BY timestamp_ms DESC LIMIT 1",
-                params![series_id, now_ms],
-                |row| row.get(0),
-            )
-            .optional()?;
-        return Ok(latest.map(|timestamp| (now_ms as f64 / 1000.0 - timestamp).max(0.0)));
     }
 
     let mut statement = connection.prepare(
