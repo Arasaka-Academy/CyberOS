@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖会话仓库、作业状态、权限交互类型和文件路径校验。
- * [OUTPUT]: 提供会话、消息、命令、事件流与待审批计数。
+ * [OUTPUT]: 提供会话、消息摘要、命令、事件流、当前作业与待审批计数。
  * [POS]: Agent 会话接口；补充凭据不计为人工审批。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,7 +10,6 @@ import type { FastifyInstance } from "fastify";
 import {
   AgentSessionCommandStateError,
   agentCapabilityJobInteraction,
-  agentCapabilityRunInteraction,
   appendEvent,
   createAgentSessionCommand,
   createSession,
@@ -22,10 +21,12 @@ import {
   getSessionEventSnapshot,
   hasActiveJobsForSession,
   listEvents,
-  listMessages,
   listPendingAgentCapabilityApprovals,
+  listAgentCapabilityRunInteractions,
   listAgentSessionCommands,
   listSessions,
+  listCurrentAgentJobsForSessions,
+  listSessionMessageSummaries,
   listTranscriptItems,
   updateSessionPath,
   updateSessionResourceTrust
@@ -40,30 +41,32 @@ export function registerSessionRoutes(server: FastifyInstance, { db, config }: A
     ? { ...job, capabilityInteraction: agentCapabilityJobInteraction(db, job.id) } : job;
   server.get("/api/sessions", async (_request, reply) => {
     expireCapabilityApprovals(db);
+    const pendingApprovals = listPendingAgentCapabilityApprovals(db);
+    const interactions = listAgentCapabilityRunInteractions(db, pendingApprovals.map((approval) => approval.run.id));
     const pendingApprovalCounts = new Map<string, number>();
-    for (const approval of listPendingAgentCapabilityApprovals(db)) {
-      if (agentCapabilityRunInteraction(db, approval.run.id) !== "approval") continue;
+    for (const approval of pendingApprovals) {
+      if (interactions.get(approval.run.id) !== "approval") continue;
       pendingApprovalCounts.set(
         approval.sessionId,
         (pendingApprovalCounts.get(approval.sessionId) ?? 0) + 1
       );
     }
 
-    const sessions = listSessions(db, { limit: 50 }).map((session) => {
-      const messages = listMessages(db, {
-        sessionId: session.id,
-        limit: 100
-      }).filter((message) => message.role === "user");
+    const sessions = listSessions(db, { limit: 50 });
+    const currentJobs = listCurrentAgentJobsForSessions(db, sessions.map((session) => session.id));
+    const messageSummaries = listSessionMessageSummaries(db, sessions.map((session) => session.id), 100);
+    const summaries = sessions.map((session) => {
+      const messageSummary = messageSummaries.get(session.id);
       return {
         ...session,
-        firstMessage: messages[0]?.content ?? null,
-        lastMessage: messages.at(-1)?.content ?? null,
+        firstMessage: messageSummary?.firstMessage ?? null,
+        lastMessage: messageSummary?.lastMessage ?? null,
         pendingApprovalCount: pendingApprovalCounts.get(session.id) ?? 0,
-        activeJob: presentJob(getCurrentAgentJobForSession(db, session.id))
+        activeJob: presentJob(currentJobs.get(session.id) ?? null)
       };
     });
 
-    reply.send({ sessions });
+    reply.send({ sessions: summaries });
   });
 
   server.post<{

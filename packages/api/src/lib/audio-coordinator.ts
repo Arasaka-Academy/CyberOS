@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
   defaultAudioSettings, deliverVoiceTurn, ensureVoiceSession, findVoiceSession,
-  getAudioSettings, getJob, getVoiceTurn, listVoiceTurns, recoverVoiceTurns,
+  getAudioSettings, getJob, getVoiceTurn, listVoiceTurns, listVoiceTurnsWithJobStatus, recoverVoiceTurns,
   reserveVoiceTurn, resetVoiceSession, suppressVoiceSpeech, updateVoiceTurn, voiceJobFinalText,
   findBrowserVoiceTurn, reserveClientVoiceTurn, listVoiceHistory, findVoiceMedia, findVoiceInputMedia, setVoiceAudioError,
   type CyberOsDatabase
@@ -80,10 +80,10 @@ export class AudioCoordinator {
   }
 
   status(): AudioStatus {
-    const turns = listVoiceTurns(this.db);
+    const turnRows = listVoiceTurnsWithJobStatus(this.db);
     return { daemon: this.daemon, sessionId: findVoiceSession(this.db)?.id ?? null,
-      awaitingApproval: turns.some((turn) => turn.jobId && getJob(this.db, turn.jobId)?.status === "waiting_approval"),
-      turns, error: this.error, test: { ...this.testResult } };
+      awaitingApproval: turnRows.some((row) => row.turn.jobId && row.jobStatus === "waiting_approval"),
+      turns: turnRows.map((row) => row.turn), error: this.error, test: { ...this.testResult } };
   }
   async refreshStatus(): Promise<AudioStatus> { await this.tick(); return this.status(); }
   history(before?: string, limit?: number): VoiceHistorySnapshot {

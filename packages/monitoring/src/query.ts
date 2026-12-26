@@ -453,12 +453,7 @@ function readCounterSourcePoints(
   resolution: MonitoringResolution,
   stepMs: number
 ): Map<number, SourcePoint[]> {
-  const result = new Map<number, SourcePoint[]>();
-  for (const seriesId of seriesIds) {
-    const points = readSourcePoints(db, [seriesId], startMs, endMs, resolution, stepMs).get(seriesId);
-    if (points) result.set(seriesId, points);
-  }
-  return result;
+  return readSourcePoints(db, seriesIds, startMs, endMs, resolution, stepMs);
 }
 
 function readSourcePoints(
