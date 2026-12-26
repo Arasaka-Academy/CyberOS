@@ -224,10 +224,16 @@ export function reconcilePhotosEmbeddingJobs(db: CyberOsDatabase, limit = 256): 
         AND (j.input_key IS NULL OR j.input_key<>${photosEmbeddingInputSql})
       ORDER BY a.indexed_at DESC,a.taken_at DESC,a.id LIMIT ?`)
       .all(profile.embeddingSpaceId, profile.embeddingSpaceId, library.updatedAt, limit) as Candidate[];
+    const cachedInputKeys = new Set<string>();
+    if (rows.length > 0) {
+      const placeholders = rows.map(() => "?").join(",");
+      const cachedRows = db.prepare(`SELECT input_key FROM photos_embedding_cache
+        WHERE embedding_space_id=? AND input_key IN (${placeholders})`)
+        .all(profile.embeddingSpaceId, ...rows.map((row) => row.input_key)) as Array<{ input_key: string }>;
+      for (const row of cachedRows) cachedInputKeys.add(row.input_key);
+    }
     for (const row of rows) {
-      const cached = db.prepare("SELECT 1 FROM photos_embedding_cache WHERE embedding_space_id=? AND input_key=?")
-        .get(profile.embeddingSpaceId, row.input_key);
-      if (cached) {
+      if (cachedInputKeys.has(row.input_key)) {
         bind(db, row.id, profile.embeddingSpaceId, row.input_key);
         db.prepare("DELETE FROM photos_embedding_jobs WHERE asset_id=? AND embedding_space_id=?").run(row.id, profile.embeddingSpaceId);
         continue;

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Statement } from "better-sqlite3";
 import type { FileBatchItemStatus, FileBatchOperation, FileBatchRecord } from "@cyberos/shared";
 import type { CyberOsDatabase } from "../connection.js";
 import {
@@ -41,6 +42,7 @@ interface FileBatchRow {
   created_at: string;
   updated_at: string;
   finished_at: string | null;
+  failures_json: string;
 }
 
 interface FileBatchItemRow {
@@ -60,7 +62,15 @@ interface FileBatchItemRow {
 const BATCH_COLUMNS = `
   id, storage_pool_id, operation, target_directory, status,
   total_count, completed_count, success_count, failed_count, cancelled_count,
-  current_source_path, error, created_at, updated_at, finished_at
+  current_source_path, error, created_at, updated_at, finished_at,
+  (
+    SELECT json_group_array(json_object('sourcePath', source_path, 'error', error))
+    FROM (
+      SELECT source_path, error FROM file_batch_items
+      WHERE batch_id = batch.id AND status = 'failed' AND error IS NOT NULL
+      ORDER BY ordinal LIMIT 10
+    )
+  ) AS failures_json
 `;
 
 const ITEM_COLUMNS = `
@@ -135,25 +145,50 @@ export class FileBatchConflictError extends Error {
   }
 }
 
+// Keep only the three compiled reads per connection. Each call still reads the current transaction.
+interface BatchReads {
+  byId?: Statement<[string], FileBatchRow>;
+  byPool?: Statement<[string, number], FileBatchRow>;
+  allPools?: Statement<[number], FileBatchRow>;
+}
+const batchReads = new WeakMap<CyberOsDatabase, BatchReads>();
+
+function readsFor(db: CyberOsDatabase): BatchReads {
+  let reads = batchReads.get(db);
+  if (!reads) {
+    reads = {};
+    batchReads.set(db, reads);
+  }
+  return reads;
+}
+
 export function getFileBatch(db: CyberOsDatabase, id: string): FileBatchRecord | null {
-  const row = db.prepare(`SELECT ${BATCH_COLUMNS} FROM file_batches WHERE id = ?`).get(id) as FileBatchRow | undefined;
-  return row ? mapFileBatch(db, row) : null;
+  const reads = readsFor(db);
+  reads.byId ??= db.prepare(`SELECT ${BATCH_COLUMNS} FROM file_batches AS batch WHERE id = ?`);
+  const row = reads.byId.get(id);
+  return row ? mapFileBatch(row) : null;
 }
 
 export function listFileBatches(
   db: CyberOsDatabase,
   input: { storagePoolId?: string; limit?: number } = {}
 ): FileBatchRecord[] {
-  const clauses: string[] = [];
-  const values: Array<string | number> = [];
-  if (input.storagePoolId) { clauses.push("storage_pool_id = ?"); values.push(input.storagePoolId); }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const reads = readsFor(db);
   const limit = Math.max(1, Math.min(input.limit ?? 50, 100));
-  const rows = db.prepare(`
-    SELECT ${BATCH_COLUMNS} FROM file_batches ${where}
-    ORDER BY created_at DESC LIMIT ?
-  `).all(...values, limit) as FileBatchRow[];
-  return rows.map((row) => mapFileBatch(db, row));
+  if (input.storagePoolId) {
+    reads.byPool ??= db.prepare(`
+      SELECT ${BATCH_COLUMNS} FROM file_batches AS batch
+      WHERE storage_pool_id = ? ORDER BY created_at DESC LIMIT ?
+    `);
+    return reads.byPool.all(input.storagePoolId, limit).map(mapFileBatch);
+  }
+  // Only the pool-specific index provides creation order. Page first when sorting all pools.
+  reads.allPools ??= db.prepare(`
+    SELECT ${BATCH_COLUMNS} FROM (
+      SELECT * FROM file_batches ORDER BY created_at DESC LIMIT ?
+    ) AS batch ORDER BY created_at DESC
+  `);
+  return reads.allPools.all(limit).map(mapFileBatch);
 }
 
 export function recoverInterruptedFileBatches(db: CyberOsDatabase): number {
@@ -174,11 +209,15 @@ export function recoverInterruptedFileBatches(db: CyberOsDatabase): number {
 export function claimNextFileBatchItem(db: CyberOsDatabase): ClaimedFileBatchItem | null {
   const now = new Date().toISOString();
   return db.transaction(() => {
+    // Only the first queued item in each batch can win, including batches with equal timestamps.
     const candidate = db.prepare(`
       SELECT i.id, i.batch_id
-      FROM file_batch_items i JOIN file_batches b ON b.id = i.batch_id
-      WHERE i.status = 'queued' AND b.status IN ('queued', 'running')
-      ORDER BY b.created_at, i.ordinal LIMIT 1
+      FROM file_batches b JOIN file_batch_items i ON i.rowid = (
+        SELECT rowid FROM file_batch_items
+        WHERE status = 'queued' AND batch_id = b.id ORDER BY ordinal LIMIT 1
+      )
+      WHERE b.status IN ('queued', 'running')
+      ORDER BY b.created_at, i.ordinal, b.id LIMIT 1
     `).get() as { id: string; batch_id: string } | undefined;
     if (!candidate) return null;
     const itemRow = db.prepare(`
@@ -290,12 +329,7 @@ function getRequiredFileBatch(db: CyberOsDatabase, id: string): FileBatchRecord 
   return batch;
 }
 
-function mapFileBatch(db: CyberOsDatabase, row: FileBatchRow): FileBatchRecord {
-  const failures = db.prepare(`
-    SELECT source_path, error FROM file_batch_items
-    WHERE batch_id = ? AND status = 'failed' AND error IS NOT NULL
-    ORDER BY ordinal LIMIT 10
-  `).all(row.id) as Array<{ source_path: string; error: string }>;
+function mapFileBatch(row: FileBatchRow): FileBatchRecord {
   return {
     id: row.id,
     storagePoolId: row.storage_pool_id,
@@ -309,7 +343,7 @@ function mapFileBatch(db: CyberOsDatabase, row: FileBatchRow): FileBatchRecord {
     cancelledCount: row.cancelled_count,
     currentSourcePath: row.current_source_path,
     error: row.error,
-    failures: failures.map((failure) => ({ sourcePath: failure.source_path, error: failure.error })),
+    failures: JSON.parse(row.failures_json) as FileBatchRecord["failures"],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     finishedAt: row.finished_at

@@ -256,6 +256,38 @@ export function getCurrentAgentJobForSession(db: CyberOsDatabase, sessionId: str
   return row ? mapJob(row) : null;
 }
 
+export function listCurrentAgentJobsForSessions(
+  db: CyberOsDatabase,
+  sessionIds: readonly string[]
+): Map<string, JobRecord> {
+  const uniqueSessionIds = [...new Set(sessionIds)];
+  if (uniqueSessionIds.length === 0) return new Map();
+  const rows = db.prepare(`
+    WITH ranked_jobs AS (
+      SELECT ${JOB_COLUMNS}, ROW_NUMBER() OVER (
+        PARTITION BY jobs.session_id
+        ORDER BY
+          CASE jobs.status WHEN 'running' THEN 0 WHEN 'waiting_approval' THEN 1 ELSE 2 END,
+          jobs.created_at ASC,
+          jobs.rowid ASC
+      ) AS job_rank
+      FROM jobs
+      WHERE jobs.session_id IN (SELECT value FROM json_each(?))
+        AND jobs.kind = 'agent'
+        AND jobs.status IN ('queued', 'running', 'waiting_approval')
+        AND EXISTS (
+          SELECT 1 FROM agent_messages
+          WHERE agent_messages.id = jobs.message_id AND agent_messages.role = 'user'
+        )
+    )
+    SELECT id, session_id, message_id, kind, status, created_at, updated_at, error,
+      error_code, attempt, lease_owner, lease_until, heartbeat_at, working_path
+    FROM ranked_jobs
+    WHERE job_rank = 1
+  `).all(JSON.stringify(uniqueSessionIds)) as DbJobRow[];
+  return new Map(rows.map((row) => [row.session_id, mapJob(row)] as const));
+}
+
 export function claimNextJob(
   db: CyberOsDatabase,
   input: ClaimAgentJobInput

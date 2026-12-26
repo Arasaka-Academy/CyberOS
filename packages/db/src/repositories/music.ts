@@ -749,8 +749,18 @@ export function replaceMusicPlaylistTracks(
   db.transaction(() => {
     if (!row(db, "SELECT id FROM music_playlists WHERE id=?", id))
       throw new Error("Playlist not found");
-    for (const trackId of new Set(trackIds))
-      if (!getMusicTrack(db, trackId)) throw new Error("Music track not found");
+    const uniqueTrackIds = [...new Set(trackIds)];
+    if (uniqueTrackIds.length) {
+      const existingTrackIds = new Set(
+        rows(
+          db,
+          `SELECT id FROM music_tracks WHERE id IN (${uniqueTrackIds.map(() => "?").join(",")})`,
+          ...uniqueTrackIds
+        ).map((trackRow) => string(trackRow, "id"))
+      );
+      for (const trackId of uniqueTrackIds)
+        if (!existingTrackIds.has(trackId)) throw new Error("Music track not found");
+    }
     db.prepare("DELETE FROM music_playlist_items WHERE playlist_id=?").run(id);
     const insert = db.prepare(
       "INSERT INTO music_playlist_items(id,playlist_id,track_id,position) VALUES(?,?,?,?)"

@@ -20,7 +20,111 @@ export function listIndexRunHistory(db: CyberOsDatabase, storagePoolId: string, 
 }
 
 export function listIndexStoragePoolStatuses(db: CyberOsDatabase, storagePoolIds: string[]): IndexStoragePoolStatus[] {
-  return storagePoolIds.map((storagePoolId) => getIndexStoragePoolStatus(db, storagePoolId));
+  if (storagePoolIds.length === 0) return [];
+  const uniquePoolIds = [...new Set(storagePoolIds)];
+  const placeholders = uniquePoolIds.map(() => "?").join(", ");
+  const latestRows = db
+    .prepare(`
+      SELECT id, storage_pool_id, status, started_at, finished_at, scanned, indexed, unchanged, removed, skipped, failed, error,
+        duration_ms, bytes, file_count, text_file_count, phase, current_path, last_progress_at,
+        NULL AS failures_json, 0 AS archived
+      FROM index_runs
+      WHERE storage_pool_id IN (${placeholders}) AND kind = 'full'
+      UNION ALL
+      SELECT id, storage_pool_id, status, started_at, finished_at, scanned, indexed, unchanged, removed, skipped, failed, error,
+        duration_ms, bytes, file_count, text_file_count, phase, current_path, last_progress_at,
+        failures_json, 1 AS archived
+      FROM index_run_history
+      WHERE storage_pool_id IN (${placeholders}) AND kind = 'full'
+      ORDER BY started_at DESC
+    `)
+    .all(...uniquePoolIds, ...uniquePoolIds) as Array<DbIndexRunRow & { failures_json: string | null; archived: number }>;
+  const latestByPool = new Map<string, DbIndexRunRow & { failures_json: string | null; archived: number }>();
+  for (const row of latestRows) if (!latestByPool.has(row.storage_pool_id)) latestByPool.set(row.storage_pool_id, row);
+
+  const currentRunIds = [...latestByPool.values()].filter((row) => row.archived === 0).map((row) => row.id);
+  const failuresByRun = new Map<string, DbIndexFailureRow[]>();
+  if (currentRunIds.length > 0) {
+    const failurePlaceholders = currentRunIds.map(() => "?").join(", ");
+    const failureRows = db
+      .prepare(`SELECT run_id, path, reason FROM index_failures WHERE run_id IN (${failurePlaceholders}) ORDER BY run_id, created_at ASC, id ASC`)
+      .all(...currentRunIds) as Array<DbIndexFailureRow & { run_id: string }>;
+    for (const failure of failureRows) {
+      const failures = failuresByRun.get(failure.run_id);
+      if (failures) failures.push(failure);
+      else failuresByRun.set(failure.run_id, [failure]);
+    }
+  }
+
+  const statusRows = db
+    .prepare(`
+      SELECT storage_pool_id, status, started_at FROM index_runs
+      WHERE storage_pool_id IN (${placeholders}) AND kind = 'full'
+      UNION ALL
+      SELECT storage_pool_id, status, started_at FROM index_run_history
+      WHERE storage_pool_id IN (${placeholders}) AND kind = 'full'
+      ORDER BY storage_pool_id, started_at DESC
+    `)
+    .all(...uniquePoolIds, ...uniquePoolIds) as Array<{ storage_pool_id: string; status: string; started_at: string }>;
+  const statusRowsByPool = new Map<string, Array<{ status: string; started_at: string }>>();
+  for (const row of statusRows) {
+    const poolRows = statusRowsByPool.get(row.storage_pool_id);
+    if (poolRows) {
+      if (poolRows.length < 30) poolRows.push(row);
+    } else {
+      statusRowsByPool.set(row.storage_pool_id, [row]);
+    }
+  }
+  const consecutiveFailures = new Map<string, number>();
+  for (const [storagePoolId, poolRows] of statusRowsByPool) {
+    let count = 0;
+    for (const row of poolRows) {
+      if (row.status !== "failed") break;
+      count += 1;
+    }
+    consecutiveFailures.set(storagePoolId, count);
+  }
+
+  const freshnessByPool = new Map<string, string | null>();
+  for (const row of db
+    .prepare(`
+      SELECT storage_pool_id, MAX(finished_at) AS finished_at FROM (
+        SELECT storage_pool_id, finished_at FROM index_runs
+        WHERE storage_pool_id IN (${placeholders}) AND kind = 'full' AND status = 'completed'
+        UNION ALL
+        SELECT storage_pool_id, finished_at FROM index_run_history
+        WHERE storage_pool_id IN (${placeholders}) AND kind = 'full' AND status = 'completed'
+      ) GROUP BY storage_pool_id
+    `)
+    .all(...uniquePoolIds, ...uniquePoolIds) as Array<{ storage_pool_id: string; finished_at: string | null }>) {
+    freshnessByPool.set(row.storage_pool_id, row.finished_at);
+  }
+  const indexSizeBytes = getIndexSizeBytes(db);
+  const now = new Date();
+  const statuses = new Map<string, IndexStoragePoolStatus>();
+  for (const storagePoolId of uniquePoolIds) {
+    const row = latestByPool.get(storagePoolId);
+    if (!row) {
+      statuses.set(storagePoolId, {
+        storagePoolId, status: "never_run", startedAt: null, finishedAt: null,
+        scanned: 0, indexed: 0, unchanged: 0, removed: 0, skipped: 0, failed: 0, failures: []
+      });
+      continue;
+    }
+    const failures = row.archived
+      ? JSON.parse(row.failures_json ?? "[]") as DbIndexFailureRow[]
+      : failuresByRun.get(row.id) ?? [];
+    const status = mapIndexRun(row, failures);
+    if (status.metrics) {
+      status.metrics.indexSizeBytes = indexSizeBytes;
+      status.metrics.consecutiveFailures = consecutiveFailures.get(storagePoolId) ?? 0;
+      const finishedAt = freshnessByPool.get(storagePoolId);
+      const timestamp = finishedAt ? Date.parse(finishedAt) : Number.NaN;
+      status.metrics.freshnessMs = Number.isFinite(timestamp) ? Math.max(0, now.getTime() - timestamp) : null;
+    }
+    statuses.set(storagePoolId, status);
+  }
+  return storagePoolIds.map((storagePoolId) => statuses.get(storagePoolId)!);
 }
 
 export function getIndexStoragePoolStatus(db: CyberOsDatabase, storagePoolId: string, now = new Date()): IndexStoragePoolStatus {

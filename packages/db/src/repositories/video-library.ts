@@ -9,6 +9,7 @@ import type {
   VideoQuery,
   VideoTitle,
   VideoTitleDetail,
+  MediaTitleSummary,
 } from "@cyberos/shared";
 import type { CyberOsDatabase } from "../connection.js";
 import {
@@ -17,10 +18,13 @@ import {
   getMediaTitleSummary,
 } from "./media-library.js";
 
-const watchedExpression = `COALESCE(p.watched,CASE WHEN t.kind='series' THEN
+const watchedExpression = createWatchedExpression("p");
+function createWatchedExpression(personalAlias: string): string {
+  return `COALESCE(${personalAlias}.watched,CASE WHEN t.kind='series' THEN
   EXISTS(SELECT 1 FROM media_episodes e JOIN media_seasons s ON s.id=e.season_id WHERE e.title_id=t.id AND s.season_number>0)
   AND NOT EXISTS(SELECT 1 FROM media_episodes e JOIN media_seasons s ON s.id=e.season_id LEFT JOIN media_episode_state es ON es.episode_id=e.id WHERE e.title_id=t.id AND s.season_number>0 AND COALESCE(es.watched,(SELECT MAX(mp.completed) FROM media_files f JOIN media_progress mp ON mp.file_id=f.id AND mp.profile_id='local-admin' WHERE f.episode_id=e.id),0)=0)
   ELSE (SELECT MAX(completed) FROM media_progress WHERE profile_id='local-admin' AND file_id IN(SELECT id FROM media_files WHERE title_id=t.id)) END,0)`;
+}
 function isWatched(db: CyberOsDatabase, id: string): boolean {
   return !!(
     db
@@ -264,8 +268,9 @@ export function listVideoTitles(
     sort_value: string | number;
   }>;
   const last = rows[Math.min(limit, rows.length) - 1];
+  const pageRows = rows.slice(0, limit);
   return {
-    titles: rows.slice(0, limit).map((r) => getVideoSummary(db, r.id)!),
+    titles: getVideoSummaries(db, pageRows.map((row) => row.id)),
     nextCursor:
       rows.length > limit && last
         ? Buffer.from(
@@ -273,6 +278,140 @@ export function listVideoTitles(
           ).toString("base64url")
         : null,
   };
+}
+
+type VideoSummaryBatchRow = {
+  id: string;
+  source_id: string;
+  kind: VideoTitle["kind"];
+  source_path: string;
+  tmdb_id: number | null;
+  title: string;
+  original_title: string | null;
+  overview: string | null;
+  year: number | null;
+  release_date: string | null;
+  runtime_minutes: number | null;
+  original_language: string | null;
+  genres_json: string;
+  metadata_source: VideoTitle["metadataSource"];
+  match_status: VideoTitle["matchStatus"];
+  match_confidence: number | null;
+  poster_key: string | null;
+  backdrop_key: string | null;
+  added_at: string;
+  updated_at: string;
+  progress_file_id: string | null;
+  progress_profile_id: string | null;
+  progress_position_seconds: number | null;
+  progress_duration_seconds: number | null;
+  progress_completed: number | null;
+  progress_updated_at: string | null;
+};
+
+function getVideoSummaries(db: CyberOsDatabase, ids: string[]): VideoTitle[] {
+  if (ids.length === 0) return [];
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = db.prepare(`
+    SELECT t.*,
+      p.file_id AS progress_file_id,
+      p.profile_id AS progress_profile_id,
+      p.position_seconds AS progress_position_seconds,
+      p.duration_seconds AS progress_duration_seconds,
+      p.completed AS progress_completed,
+      p.updated_at AS progress_updated_at
+    FROM media_titles t
+    LEFT JOIN media_progress p ON p.file_id = (
+      SELECT p2.file_id FROM media_progress p2
+      JOIN media_files f2 ON f2.id = p2.file_id
+      WHERE f2.title_id = t.id AND p2.profile_id = 'local-admin'
+      ORDER BY p2.updated_at DESC LIMIT 1
+    )
+    WHERE t.id IN (${placeholders})
+  `).all(...ids) as VideoSummaryBatchRow[];
+  const rowById = new Map<string, VideoSummaryBatchRow>();
+  for (const row of rows) if (!rowById.has(row.id)) rowById.set(row.id, row);
+
+  const states = db.prepare(`
+    SELECT title_id, favorite, watchlist, watched
+    FROM media_personal_state WHERE title_id IN (${placeholders})
+  `).all(...ids) as Array<{ title_id: string; favorite: number; watchlist: number; watched: number | null }>;
+  const stateById = new Map(states.map((state) => [state.title_id, state]));
+  const metadata = db.prepare(`
+    SELECT title_id, rating, credits_json
+    FROM media_title_metadata WHERE title_id IN (${placeholders})
+  `).all(...ids) as Array<{ title_id: string; rating: number | null; credits_json: string }>;
+  const metadataById = new Map(metadata.map((entry) => [entry.title_id, entry]));
+  const watched = db.prepare(`
+    SELECT t.id, ${createWatchedExpression("state")} AS watched
+    FROM media_titles t
+    LEFT JOIN media_personal_state state ON state.title_id=t.id
+    WHERE t.id IN (${placeholders})
+  `).all(...ids) as Array<{ id: string; watched: number }>;
+  const watchedById = new Map(watched.map((entry) => [entry.id, entry.watched]));
+
+  return ids.flatMap((id) => {
+    const row = rowById.get(id);
+    if (!row) return [];
+    const title = mapVideoSummaryTitle(row);
+    const state = stateById.get(id);
+    const meta = metadataById.get(id);
+    return [{
+      ...title,
+      watched: !!watchedById.get(id),
+      personal: {
+        favorite: !!state?.favorite,
+        watchlist: !!state?.watchlist,
+        watched: state?.watched == null ? null : !!state.watched,
+      },
+      rating: meta?.rating ?? null,
+      credits: meta ? JSON.parse(meta.credits_json) as VideoTitle["credits"] : [],
+    }];
+  });
+}
+
+function mapVideoSummaryTitle(row: VideoSummaryBatchRow): MediaTitleSummary {
+  return {
+    id: row.id,
+    sourceId: row.source_id,
+    kind: row.kind,
+    sourcePath: row.source_path,
+    tmdbId: row.tmdb_id,
+    title: row.title,
+    originalTitle: row.original_title,
+    overview: row.overview,
+    year: row.year,
+    releaseDate: row.release_date,
+    runtimeMinutes: row.runtime_minutes,
+    originalLanguage: row.original_language,
+    genres: parseVideoGenres(row.genres_json),
+    metadataSource: row.metadata_source,
+    matchStatus: row.match_status,
+    matchConfidence: row.match_confidence,
+    posterKey: row.poster_key,
+    backdropKey: row.backdrop_key,
+    addedAt: row.added_at,
+    updatedAt: row.updated_at,
+    progress: row.progress_file_id && row.progress_profile_id && row.progress_updated_at
+      ? {
+          fileId: row.progress_file_id,
+          profileId: row.progress_profile_id,
+          positionSeconds: row.progress_position_seconds ?? 0,
+          durationSeconds: row.progress_duration_seconds,
+          completed: row.progress_completed === 1,
+          updatedAt: row.progress_updated_at,
+        }
+      : null,
+  };
+}
+
+function parseVideoGenres(value: string): string[] {
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 export function createMediaCollection(

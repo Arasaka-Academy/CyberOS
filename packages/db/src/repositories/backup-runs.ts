@@ -37,11 +37,25 @@ export function getBackupRun(db: CyberOsDatabase, runId: string): BackupRunSumma
 
 export function listBackupRuns(db: CyberOsDatabase, limit = 30): BackupRunSummary[] {
   const rows = db.prepare("SELECT id, kind, status, started_at, finished_at, snapshot_ids_json, files, bytes, verified, error FROM backup_runs ORDER BY started_at DESC LIMIT ?").all(limit) as DbBackupRunRow[];
-  return rows.map((row) => mapBackupRun(db, row));
+  if (rows.length === 0) return [];
+  const placeholders = rows.map(() => "?").join(", ");
+  const failureRows = db.prepare(`
+    SELECT run_id, storage_pool_id, path, code, reason
+    FROM backup_failures
+    WHERE run_id IN (${placeholders})
+    ORDER BY run_id, created_at ASC, id ASC
+  `).all(...rows.map((row) => row.id)) as Array<DbBackupFailureRow & { run_id: string }>;
+  const failuresByRunId = new Map<string, DbBackupFailureRow[]>();
+  for (const failure of failureRows) {
+    const failures = failuresByRunId.get(failure.run_id);
+    if (failures) failures.push(failure);
+    else failuresByRunId.set(failure.run_id, [failure]);
+  }
+  return rows.map((row) => mapBackupRun(db, row, failuresByRunId.get(row.id) ?? []));
 }
 
-function mapBackupRun(db: CyberOsDatabase, row: DbBackupRunRow): BackupRunSummary {
-  const failures = db.prepare("SELECT storage_pool_id, path, code, reason FROM backup_failures WHERE run_id = ? ORDER BY created_at ASC, id ASC").all(row.id) as DbBackupFailureRow[];
+function mapBackupRun(db: CyberOsDatabase, row: DbBackupRunRow, failures?: DbBackupFailureRow[]): BackupRunSummary {
+  const resolvedFailures = failures ?? db.prepare("SELECT storage_pool_id, path, code, reason FROM backup_failures WHERE run_id = ? ORDER BY created_at ASC, id ASC").all(row.id) as DbBackupFailureRow[];
   let snapshotIds: string[] = [];
   try {
     const parsed = JSON.parse(row.snapshot_ids_json) as unknown;
@@ -55,7 +69,7 @@ function mapBackupRun(db: CyberOsDatabase, row: DbBackupRunRow): BackupRunSummar
     id: row.id, kind: row.kind, status: row.status, startedAt: row.started_at, finishedAt: row.finished_at,
     snapshotIds, files: row.files, bytes: row.bytes,
     verified: row.verified === 1, error: row.error,
-    failures: failures.map((failure): BackupFailure => ({
+    failures: resolvedFailures.map((failure): BackupFailure => ({
       ...(failure.storage_pool_id ? { storagePoolId: failure.storage_pool_id } : {}),
       ...(failure.path ? { path: failure.path } : {}),
       ...(failure.code ? { code: failure.code } : {}),

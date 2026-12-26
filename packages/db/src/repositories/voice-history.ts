@@ -60,9 +60,21 @@ export function listVoiceHistory(db: CyberOsDatabase, input: { before?: string; 
     }[];
   const more = rows.length > limit;
   const selected = rows.slice(0, limit);
-  const items = selected.reverse().map((row): VoiceHistoryTurn => {
-    const turn = getVoiceTurn(db, row.recordingId)!;
-    const media = db.prepare("SELECT id, role, segment, duration_ms AS durationMs, size_bytes AS sizeBytes FROM audio_voice_media WHERE recording_id = ? ORDER BY segment ASC").all(row.recordingId) as VoiceMedia[];
+  const turns = selected.reverse().map((row) => ({ row, turn: getVoiceTurn(db, row.recordingId)! }));
+  const recordingIds = turns.map(({ row }) => row.recordingId);
+  const mediaByRecordingId = new Map<string, VoiceMedia[]>();
+  if (recordingIds.length > 0) {
+    const placeholders = recordingIds.map(() => "?").join(", ");
+    const mediaRows = db.prepare(`SELECT recording_id AS recordingId, id, role, segment, duration_ms AS durationMs, size_bytes AS sizeBytes
+      FROM audio_voice_media WHERE recording_id IN (${placeholders}) ORDER BY recording_id, segment ASC`).all(...recordingIds) as Array<VoiceMedia & { recordingId: string }>;
+    for (const media of mediaRows) {
+      const existing = mediaByRecordingId.get(media.recordingId);
+      if (existing) existing.push(media);
+      else mediaByRecordingId.set(media.recordingId, [media]);
+    }
+  }
+  const items = turns.map(({ row, turn }): VoiceHistoryTurn => {
+    const media = mediaByRecordingId.get(row.recordingId) ?? [];
     const userAudio = media.filter((clip) => clip.role === "user");
     const assistantAudio = media.filter((clip) => clip.role === "assistant");
     const finished = ["completed", "interrupted", "failed"].includes(turn.status);

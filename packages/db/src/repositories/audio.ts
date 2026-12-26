@@ -55,6 +55,19 @@ export function listVoiceTurns(db: CyberOsDatabase, active = false): VoiceTurnRe
   const rows = db.prepare(`SELECT * FROM audio_voice_turns ${active ? "WHERE status NOT IN ('completed','interrupted','failed')" : ""} ORDER BY created_at DESC, rowid DESC LIMIT 30`).all() as TurnRow[];
   return rows.map(mapTurn);
 }
+
+export function listVoiceTurnsWithJobStatus(
+  db: CyberOsDatabase
+): Array<{ turn: VoiceTurnRecord; jobStatus: string | null }> {
+  const rows = db.prepare(`
+    SELECT audio_voice_turns.*, jobs.status AS job_status
+    FROM audio_voice_turns
+    LEFT JOIN jobs ON jobs.id = audio_voice_turns.job_id
+    ORDER BY audio_voice_turns.created_at DESC, audio_voice_turns.rowid DESC
+    LIMIT 30
+  `).all() as Array<TurnRow & { job_status: string | null }>;
+  return rows.map((row) => ({ turn: mapTurn(row), jobStatus: row.job_status }));
+}
 export function reserveVoiceTurn(db: CyberOsDatabase, input: { recordingId: string; deviceId: string }): VoiceTurnRecord {
   return db.transaction(() => {
     const existing = getVoiceTurn(db, input.recordingId);

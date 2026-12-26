@@ -745,18 +745,32 @@ export function getMediaTitleSummary(db: CyberOsDatabase, id: string, profileId 
 export function getMediaTitle(db: CyberOsDatabase, id: string, profileId = DEFAULT_PROFILE_ID): MediaTitleDetail | null {
   const row = db.prepare(`${titleSelect(profileId)} WHERE t.id = ?`).get(id) as MediaTitleRow | undefined;
   if (!row) return null;
-  const seasons = (db.prepare("SELECT * FROM media_seasons WHERE title_id = ? ORDER BY season_number")
-    .all(id) as MediaSeasonRow[]).map((seasonRow) => {
-      const season = mapMediaSeason(seasonRow);
-      const episodes = (db.prepare("SELECT * FROM media_episodes WHERE season_id = ? ORDER BY episode_number")
-        .all(season.id) as MediaEpisodeRow[]).map((episodeRow) => {
-          const episode = mapMediaEpisode(episodeRow);
-          const files = (db.prepare("SELECT * FROM media_files WHERE episode_id = ? ORDER BY relative_path")
-            .all(episode.id) as MediaFileRow[]).map(mapMediaFile);
-          return { ...episode, files };
-        });
-      return { ...season, episodes };
+  const seasonRows = db.prepare("SELECT * FROM media_seasons WHERE title_id = ? ORDER BY season_number")
+    .all(id) as MediaSeasonRow[];
+  const episodeRows = db.prepare("SELECT * FROM media_episodes WHERE title_id = ? ORDER BY season_id, episode_number")
+    .all(id) as MediaEpisodeRow[];
+  const episodeFiles = db.prepare("SELECT * FROM media_files WHERE title_id = ? AND episode_id IS NOT NULL ORDER BY episode_id, relative_path")
+    .all(id) as MediaFileRow[];
+  const episodesBySeason = new Map<string, MediaEpisodeRow[]>();
+  for (const episodeRow of episodeRows) {
+    const episodes = episodesBySeason.get(episodeRow.season_id);
+    if (episodes) episodes.push(episodeRow);
+    else episodesBySeason.set(episodeRow.season_id, [episodeRow]);
+  }
+  const filesByEpisode = new Map<string, MediaFileRow[]>();
+  for (const fileRow of episodeFiles) {
+    const files = filesByEpisode.get(fileRow.episode_id!);
+    if (files) files.push(fileRow);
+    else filesByEpisode.set(fileRow.episode_id!, [fileRow]);
+  }
+  const seasons = seasonRows.map((seasonRow) => {
+    const season = mapMediaSeason(seasonRow);
+    const episodes = (episodesBySeason.get(season.id) ?? []).map((episodeRow) => {
+      const episode = mapMediaEpisode(episodeRow);
+      return { ...episode, files: (filesByEpisode.get(episode.id) ?? []).map(mapMediaFile) };
     });
+    return { ...season, episodes };
+  });
   const files = (db.prepare("SELECT * FROM media_files WHERE title_id = ? AND episode_id IS NULL ORDER BY relative_path")
     .all(id) as MediaFileRow[]).map(mapMediaFile);
   return { ...mapMediaTitle(row), seasons, files, artwork: listMediaArtwork(db, id) };

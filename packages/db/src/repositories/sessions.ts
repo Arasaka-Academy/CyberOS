@@ -254,3 +254,46 @@ export function listMessages(
 
   return rows.map(mapMessage);
 }
+
+export function listSessionMessageSummaries(
+  db: CyberOsDatabase,
+  sessionIds: readonly string[],
+  limit = 100
+): Map<string, { firstMessage: string | null; lastMessage: string | null }> {
+  const uniqueSessionIds = [...new Set(sessionIds)];
+  const messageLimit = Math.max(0, Math.floor(limit));
+  if (uniqueSessionIds.length === 0 || messageLimit === 0) return new Map();
+  const rows = db.prepare(`
+    WITH ranked_messages AS (
+      SELECT session_id, role, content,
+        ROW_NUMBER() OVER (
+          PARTITION BY session_id
+          ORDER BY created_at ASC
+        ) AS message_rank
+      FROM agent_messages
+      WHERE session_id IN (SELECT value FROM json_each(?))
+    ), user_messages AS (
+      SELECT session_id, content,
+        ROW_NUMBER() OVER (
+          PARTITION BY session_id
+          ORDER BY message_rank ASC
+        ) AS user_rank,
+        COUNT(*) OVER (PARTITION BY session_id) AS user_count
+      FROM ranked_messages
+      WHERE message_rank <= ? AND role = 'user'
+    )
+    SELECT session_id,
+      MAX(CASE WHEN user_rank = 1 THEN content END) AS first_message,
+      MAX(CASE WHEN user_rank = user_count THEN content END) AS last_message
+    FROM user_messages
+    GROUP BY session_id
+  `).all(JSON.stringify(uniqueSessionIds), messageLimit) as Array<{
+    session_id: string;
+    first_message: string | null;
+    last_message: string | null;
+  }>;
+  return new Map(rows.map((row) => [row.session_id, {
+    firstMessage: row.first_message,
+    lastMessage: row.last_message
+  }] as const));
+}

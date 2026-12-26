@@ -318,8 +318,16 @@ export function getCapabilityApprovalByRun(db: CyberOsDatabase, runId: string): 
 
 export function listPendingCapabilityApprovals(db: CyberOsDatabase): Array<CapabilityApprovalRecord & { run: CapabilityRunRecord }> {
   const rows = db.prepare("SELECT * FROM capability_approvals WHERE status = 'pending' ORDER BY created_at, id").all() as CapabilityApprovalRow[];
+  const runIds = [...new Set(rows.map((row) => row.run_id))];
+  const runs = runIds.length === 0
+    ? new Map<string, CapabilityRunRecord>()
+    : new Map(
+        (db.prepare("SELECT * FROM capability_runs WHERE id IN (SELECT value FROM json_each(?))")
+          .all(JSON.stringify(runIds)) as CapabilityRunRow[])
+          .map((row) => [row.id, mapRun(row)] as const)
+      );
   return rows.flatMap((row) => {
-    const run = getCapabilityRun(db, row.run_id);
+    const run = runs.get(row.run_id);
     return run ? [{ ...mapApproval(row), run }] : [];
   });
 }
@@ -341,8 +349,16 @@ export function listPendingAgentCapabilityApprovals(
     job_id: string;
     session_id: string;
   }>;
+  const runIds = [...new Set(rows.map((row) => row.run_id))];
+  const runs = runIds.length === 0
+    ? new Map<string, CapabilityRunRecord>()
+    : new Map(
+        (db.prepare(`SELECT * FROM capability_runs WHERE id IN (${runIds.map(() => "?").join(", ")})`)
+          .all(...runIds) as CapabilityRunRow[])
+          .map((row) => [row.id, mapRun(row)] as const)
+      );
   return rows.flatMap((row) => {
-    const run = getCapabilityRun(db, row.run_id);
+    const run = runs.get(row.run_id);
     return run ? [{ ...mapApproval(row), run, jobId: row.job_id, sessionId: row.session_id }] : [];
   });
 }
