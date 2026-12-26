@@ -118,13 +118,21 @@ export function loadPhotosSearchFacets(db: CyberOsDatabase, ids: readonly string
 }
 
 function corpusLexical(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligible: Omit<PhotosSearchMatch, "score">[], text: string, normalized: string): Omit<PhotosSearchMatch, "score">[] {
+  const cacheKey = `${text}\u0000${normalized}`;
+  const cached = corpus.lexicalResults.get(cacheKey);
+  if (cached) return cached;
   const fts = new Map((db.prepare(`SELECT asset_id AS id,bm25(photos_metadata_fts) AS rank
     FROM photos_metadata_fts WHERE photos_metadata_fts MATCH ?`).all(photosFtsQuery(text)) as { id: string; rank: number }[]).map(({ id, rank }) => [id, rank]));
-  return eligible.filter(({ id }) => fts.has(id) || corpus.rows.get(id)!.name.includes(normalized) ||
+  const matches = eligible.filter(({ id }) => fts.has(id) || corpus.rows.get(id)!.name.includes(normalized) ||
     corpus.keywords.get(id)?.some((keyword) => keyword.normalized.includes(normalized))).map((row) => {
     const exact = corpus.rows.get(row.id)!.name === normalized || corpus.keywords.get(row.id)?.some((keyword) => keyword.normalized === normalized);
     return { id: row.id, sortValue: row.sortValue, exact: exact ? 0 : 1, rank: fts.get(row.id) ?? 0 };
   }).sort((a, b) => a.exact - b.exact || a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (matches.length <= 10_000) {
+    if (corpus.lexicalResults.size >= 64) corpus.lexicalResults.delete(corpus.lexicalResults.keys().next().value!);
+    corpus.lexicalResults.set(cacheKey, matches.map(({ id, sortValue }) => ({ id, sortValue })));
+  }
+  return matches;
 }
 
 function corpusSemantic(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligible: Omit<PhotosSearchMatch, "score">[], vector: Buffer, threshold: number, all: boolean): PhotosSearchMatch[] {
