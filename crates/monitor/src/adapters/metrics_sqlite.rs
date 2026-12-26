@@ -105,8 +105,11 @@ impl MetricsStore {
                  ON CONFLICT(series_id, timestamp_ms) DO UPDATE SET value = excluded.value",
                 params![series_id, sample.timestamp_ms, sample.value],
             )?;
-            touched_minutes.insert((series_id, sample.timestamp_ms));
-            touched_hours.insert((series_id, sample.timestamp_ms));
+            touched_minutes.insert((
+                series_id,
+                sample.timestamp_ms.div_euclid(MINUTE_MS) * MINUTE_MS,
+            ));
+            touched_hours.insert((series_id, sample.timestamp_ms.div_euclid(HOUR_MS) * HOUR_MS));
             written += 1;
         }
         for (series_id, timestamp_ms) in touched_minutes {
