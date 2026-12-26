@@ -139,7 +139,7 @@ function corpusSemantic(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligibl
   const ids = all ? corpus.vectorIds : JSON.stringify([...byCache.keys()].sort((a, b) => a - b));
   const distances = db.prepare(`WITH distances AS MATERIALIZED (
     SELECT rowid AS cacheId,1-vec_distance_cosine(vector,?) AS similarity
-    FROM photos_embedding_cache WHERE rowid IN (SELECT value FROM json_each(?))
+    FROM photos_embedding_cache c JOIN json_each(?) ids ON c.rowid=ids.value
   ) SELECT cacheId,similarity FROM distances WHERE similarity>=? ORDER BY similarity DESC`).raw().all(vector, ids, threshold) as [number, number][];
   const matches: PhotosSearchMatch[] = [];
   // Native sorting avoids a second object graph and comparator calls in V8.
