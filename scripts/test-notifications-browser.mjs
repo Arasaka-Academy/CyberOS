@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖隔离通知 API 夹具、Vite、Chromium 与本地 CDP 推送注入。
- * [OUTPUT]: 验证通知设置、历史会话跳转、展示确认和关闭页面后的通知。
+ * [OUTPUT]: 验证通知读取与已读时序、设置、历史会话跳转、展示确认和关闭页面后的通知。
  * [POS]: 浏览器通知验收入口；不订阅或连接厂商推送服务。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -61,11 +61,11 @@ after(async () => {
 function transcript(id) {
   return { session: session(id), transcript: [{ id: "event:42", role: "assistant", content: `Reply in ${id}`, createdAt: timestamp, sequence: 1, turnSequence: 1 }], lastEventId: 42, activeJob: null, liveEvents: [] };
 }
-async function open(t, { width = 1440, locale = "en", linked = null, permission = "default", subscribed = false, observedFailures = 0 } = {}) {
+async function open(t, { width = 1440, locale = "en", linked = null, permission = "default", subscribed = false, observedFailures = 0, notificationGate = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height: width < 1040 ? 844 : 900 }, reducedMotion: "reduce", locale });
   t.after(() => context.close());
   const state = {
-    observed: [], observedAttempts: [], observedFailures, requests: [], subscription: { id: identity.id, enabled: true, preferences: { replies: true, actionRequired: true, failures: true }, locale, origin: new URL(baseUrl).origin, createdAt: timestamp, updatedAt: timestamp, lastSuccessAt: null, lastError: null }
+    observed: [], observedAttempts: [], observedFailures, requests: [], notificationResponses: 0, subscription: { id: identity.id, enabled: true, preferences: { replies: true, actionRequired: true, failures: true }, locale, origin: new URL(baseUrl).origin, createdAt: timestamp, updatedAt: timestamp, lastSuccessAt: null, lastError: null }
   };
   await context.addInitScript(({ locale, identity, endpoint, permission, subscribed }) => {
     localStorage.setItem("cyberos:language", locale);
@@ -119,7 +119,9 @@ async function open(t, { width = 1440, locale = "en", linked = null, permission 
       return route.fulfill({ json: { observed: true } });
     }
     if (pathname === "/api/notifications/push/test") return route.fulfill({ json: { event: { id: 999 } } });
-    return route.fulfill({ status: fixtures[pathname] ? 200 : 503, json: fixtures[pathname] ?? { error: "Unavailable in fixture" } });
+    if (pathname === "/api/notifications" && notificationGate) await notificationGate;
+    await route.fulfill({ status: fixtures[pathname] ? 200 : 503, json: fixtures[pathname] ?? { error: "Unavailable in fixture" } });
+    if (pathname === "/api/notifications") state.notificationResponses += 1;
   });
   const page = await context.newPage(), errors = [];
   page.setDefaultTimeout(7000);
@@ -129,6 +131,160 @@ async function open(t, { width = 1440, locale = "en", linked = null, permission 
   await expect(page.locator(".transcript")).toHaveAttribute("aria-busy", "false");
   return { context, page, state, errors, width, locale };
 }
+
+test("startup shares the notification list request across app runtimes", async t => {
+  let release = () => {};
+  const gate = new Promise(resolve => { release = resolve; });
+  try {
+    const view = await open(t, { notificationGate: gate });
+    const reads = view.state.requests.filter(request => request.method === "GET" && request.path === "/api/notifications");
+    const summaryReads = view.state.requests.filter(request => request.method === "GET" && request.path === "/api/notifications/summary");
+    const incidentReads = view.state.requests.filter(request => request.method === "GET" && request.path === "/api/monitoring/alerts/incidents");
+    assert.equal(reads.length, 1);
+    assert.equal(summaryReads.length, 1);
+    assert.equal(incidentReads.length, 1);
+    release();
+    await expect.poll(() => view.state.notificationResponses).toBeGreaterThan(0);
+    assert.deepEqual(view.errors, []);
+  } finally {
+    release();
+  }
+});
+
+for (const source of ["drawer", "reconnect"]) {
+  test(`marking all as read supersedes a pending ${source} refresh`, async t => {
+    await checkDelayedNotificationRefresh(t, source);
+  });
+}
+
+async function checkDelayedNotificationRefresh(t, source) {
+  const { page, errors } = await open(t);
+  const item = { id: "test", kind: "file", status: "succeeded", summary: "File copied", updatedAt: timestamp };
+  let read = false, delay = false, delayed = false;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/notifications/read-all", route => {
+    read = true;
+    return route.fulfill({ json: { updated: 1 } });
+  });
+  await page.route("**/api/notifications/summary", route =>
+    route.fulfill({ json: { operations: read ? 0 : 1, bluetoothTransfers: 0, alerts: 0 } }));
+  await page.route("**/api/notifications?limit=100", async route => {
+    const json = { notifications: [{ ...item, readAt: read ? timestamp : null }], unreadCount: read ? 0 : 1, bluetoothTransfers: [], bluetoothUnreadCount: 0 };
+    if (delay && !read) {
+      delayed = true;
+      await gate;
+    }
+    await route.fulfill({ json });
+  });
+  const openDrawer = page.locator(".agent-notification-button");
+  const row = page.locator(".notification-item");
+  const summary = page.locator(".notification-drawer-summary");
+  await openDrawer.click();
+  await expect(row).toHaveAttribute("data-unread", "true");
+  delay = true;
+  try {
+    if (source === "drawer") {
+      await page.keyboard.press("Escape");
+      await openDrawer.click();
+    } else {
+      const queue = page.waitForResponse("**/api/operations");
+      await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("online")));
+      await queue;
+    }
+    await expect.poll(() => delayed).toBe(true);
+    await page.getByRole("button", { name: "Mark all as read" }).click();
+    await expect(row).toHaveAttribute("data-unread", "false");
+    await expect(summary).toContainText("0 unread");
+    const stale = page.waitForResponse("**/api/notifications?limit=100");
+    release();
+    await (await stale).finished();
+    await page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
+    await expect(row).toHaveAttribute("data-unread", "false");
+    await expect(summary).toContainText("0 unread");
+    assert.deepEqual(errors, []);
+  } finally {
+    release();
+  }
+}
+
+test("marking a Bluetooth transfer read while operations refresh preserves both changes", async t => {
+  const { page, errors } = await open(t);
+  const item = { id: "test", kind: "file", status: "succeeded", summary: "File copied", updatedAt: timestamp };
+  const transfer = { id: "t", direction: "send", status: "completed", displayName: "test.txt", updatedAt: timestamp, transferredBytes: 10, totalBytes: 10 };
+  let operations = 1, bluetoothTransfers = 1, delayed = false;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/notifications/read-all", route => {
+    operations = 0;
+    return route.fulfill({ json: { updated: 1 } });
+  });
+  await page.route("**/api/notifications/bluetooth/t/read", route => {
+    bluetoothTransfers = 0;
+    return route.fulfill({ json: { transfer: { ...transfer, readAt: timestamp }, unreadCount: 0 } });
+  });
+  await page.route("**/api/notifications/summary", route => route.fulfill({ json: { operations, bluetoothTransfers, alerts: 0 } }));
+  await page.route("**/api/notifications?limit=100", async route => {
+    const json = {
+      notifications: [{ ...item, readAt: operations ? null : timestamp }], unreadCount: operations,
+      bluetoothTransfers: [{ ...transfer, readAt: bluetoothTransfers ? null : timestamp }], bluetoothUnreadCount: bluetoothTransfers
+    };
+    if (!operations && bluetoothTransfers) {
+      delayed = true;
+      await gate;
+    }
+    await route.fulfill({ json });
+  });
+  const tabs = page.locator(".notification-tabs [role=tab]");
+  const row = page.locator(".notification-item");
+  try {
+    await page.locator(".agent-notification-button").click();
+    await expect(row).toHaveAttribute("data-unread", "true");
+    await page.getByRole("button", { name: "Mark all as read" }).click();
+    await expect.poll(() => delayed).toBe(true);
+    await tabs.nth(1).click();
+    await row.click();
+    await expect(row).toHaveAttribute("data-unread", "false");
+    release();
+    await expect(page.locator(".notification-drawer-summary")).toContainText("0 unread");
+    await expect(row).toHaveAttribute("data-unread", "false");
+    await tabs.first().click();
+    await expect(row).toHaveAttribute("data-unread", "false");
+    assert.deepEqual(errors, []);
+  } finally {
+    release();
+  }
+});
+
+test("a completed batch event refreshes notifications past a delayed drawer request", async t => {
+  const { page, errors } = await open(t);
+  await expect.poll(() => streams.get("/api/sessions/a/events")?.size ?? 0).toBeGreaterThan(0);
+  let release, reads = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/notifications?limit=100", async route => {
+    const old = ++reads === 1;
+    const item = { id: "batch", kind: "file", status: old ? "running" : "succeeded", summary: old ? "Pending" : "Done", updatedAt: timestamp, readAt: null };
+    if (old) await gate;
+    await route.fulfill({ json: { notifications: [item], unreadCount: 1, bluetoothTransfers: [], bluetoothUnreadCount: 0 } });
+  });
+  try {
+    await page.locator(".agent-notification-button").click();
+    await expect.poll(() => reads).toBe(1);
+    const event = { id: 43, type: "job.completed", audience: "notification", payload: { fileBatchId: "batch", storagePoolId: "pool" } };
+    for (const response of streams.get("/api/sessions/a/events") ?? []) response.write(`id: 43\nevent: job.completed\ndata: ${JSON.stringify(event)}\n\n`);
+    const row = page.locator(".notification-item");
+    await expect(row).toContainText("Done");
+    const stale = page.waitForResponse("**/api/notifications?limit=100");
+    release();
+    await (await stale).finished();
+    await page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
+    await expect(row).toContainText("Done");
+    assert.deepEqual(errors, []);
+  } finally {
+    release();
+  }
+});
+
 async function settings(view) {
   const { page, width, locale } = view;
   if (width <= 1040) await page.goto(`${baseUrl}#/app/settings`);

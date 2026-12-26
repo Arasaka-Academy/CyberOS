@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Web 请求接口与模拟浏览器传输。
- * [OUTPUT]: 验证文件预览、审批、上传、终端、下载、取消和错误传播契约。
+ * [OUTPUT]: 验证通知读写、文件预览、审批、上传、终端、下载、取消和错误传播契约。
  * [POS]: 通过 Web API 兼容入口验证跨领域请求行为。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -81,6 +81,151 @@ describe("public API request contracts", () => {
       .mockResolvedValueOnce(new Response("proxy error", { status: 502, statusText: "Bad Gateway" })));
     await expect(api.getNotificationsSummary()).rejects.toMatchObject({ message: "Unavailable", statusCode: 503, code: "NOT_READY" });
     await expect(api.getNotificationsSummary()).rejects.toMatchObject({ message: "Bad Gateway", statusCode: 502 });
+  });
+
+  it("shares concurrent notification summaries, then allows fresh reads and retries", async () => {
+    let resolveResponse!: (response: Response) => void;
+    const firstResponse = new Promise<Response>(resolve => { resolveResponse = resolve; });
+    const summary = { unreadCount: 0, operations: 0, alerts: 0, bluetoothTransfers: 0 };
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(firstResponse)
+      .mockResolvedValueOnce(jsonResponse(summary))
+      .mockRejectedValueOnce(new Error("temporary summary failure"))
+      .mockResolvedValueOnce(jsonResponse(summary));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = api.getNotificationsSummary();
+    const second = api.getNotificationsSummary();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    resolveResponse(jsonResponse(summary));
+    await expect(Promise.all([first, second])).resolves.toEqual([summary, summary]);
+
+    await expect(api.getNotificationsSummary()).resolves.toEqual(summary);
+    await expect(api.getNotificationsSummary()).rejects.toThrow("temporary summary failure");
+    await expect(api.getNotificationsSummary()).resolves.toEqual(summary);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/notifications/summary",
+      "/api/notifications/summary",
+      "/api/notifications/summary",
+      "/api/notifications/summary"
+    ]);
+  });
+
+  it("shares concurrent monitoring incident reads by query, then allows fresh reads and retries", async () => {
+    let resolveResponse!: (response: Response) => void;
+    const firstResponse = new Promise<Response>(resolve => { resolveResponse = resolve; });
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(firstResponse)
+      .mockResolvedValueOnce(jsonResponse({ incidents: [] }))
+      .mockRejectedValueOnce(new Error("temporary incident failure"))
+      .mockResolvedValueOnce(jsonResponse({ incidents: [] }))
+      .mockResolvedValueOnce(jsonResponse({ incidents: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = api.getMonitoringAlertIncidents(undefined, true);
+    const second = api.getMonitoringAlertIncidents(undefined, true);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    resolveResponse(jsonResponse({ incidents: [] }));
+    await expect(Promise.all([first, second])).resolves.toEqual([[], []]);
+
+    await expect(api.getMonitoringAlertIncidents(undefined, true)).resolves.toEqual([]);
+    await expect(api.getMonitoringAlertIncidents(undefined, true)).rejects.toThrow("temporary incident failure");
+    await expect(api.getMonitoringAlertIncidents(undefined, true)).resolves.toEqual([]);
+    await expect(api.getMonitoringAlertIncidents("firing", true)).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/monitoring/alerts/incidents?limit=200&groupHealth=true",
+      "/api/monitoring/alerts/incidents?limit=200&groupHealth=true",
+      "/api/monitoring/alerts/incidents?limit=200&groupHealth=true",
+      "/api/monitoring/alerts/incidents?limit=200&groupHealth=true",
+      "/api/monitoring/alerts/incidents?limit=200&status=firing&groupHealth=true"
+    ]);
+  });
+
+  it("shares concurrent notification reads by limit, then allows fresh reads and retries", async () => {
+    let resolveResponse!: (response: Response) => void;
+    const firstResponse = new Promise<Response>(resolve => { resolveResponse = resolve; });
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(firstResponse)
+      .mockResolvedValueOnce(jsonResponse({ notifications: [], unreadCount: 0, bluetoothTransfers: [], bluetoothUnreadCount: 0 }))
+      .mockRejectedValueOnce(new Error("temporary notification failure"))
+      .mockResolvedValueOnce(jsonResponse({ notifications: [], unreadCount: 0, bluetoothTransfers: [], bluetoothUnreadCount: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = api.getNotifications();
+    const second = api.getNotifications();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    resolveResponse(jsonResponse({ notifications: [], unreadCount: 0, bluetoothTransfers: [], bluetoothUnreadCount: 0 }));
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+
+    await api.getNotifications();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await expect(api.getNotifications(50)).rejects.toThrow("temporary notification failure");
+    await expect(api.getNotifications(50)).resolves.toEqual({ notifications: [], unreadCount: 0, bluetoothTransfers: [], bluetoothUnreadCount: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/notifications?limit=100",
+      "/api/notifications?limit=100",
+      "/api/notifications?limit=50",
+      "/api/notifications?limit=50"
+    ]);
+  });
+
+  it("keeps concurrent notification limits independent", async () => {
+    const first = deferredResponse();
+    const second = deferredResponse();
+    const fetchMock = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const hundred = api.getNotifications(100);
+    const fifty = api.getNotifications(50);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "/api/notifications?limit=100",
+      "/api/notifications?limit=50"
+    ]);
+    first.resolve(jsonResponse({ notifications: [], unreadCount: 0, bluetoothTransfers: [], bluetoothUnreadCount: 0 }));
+    second.resolve(jsonResponse({ notifications: [], unreadCount: 0, bluetoothTransfers: [], bluetoothUnreadCount: 0 }));
+    await expect(Promise.all([hundred, fifty])).resolves.toHaveLength(2);
+  });
+
+  it.each([
+    ["operation", () => api.markNotificationRead("n"), api.getNotifications],
+    ["operations", api.markAllNotificationsRead, api.getNotifications],
+    ["transfer", () => api.markBluetoothTransferRead("t"), api.getNotifications],
+    ["transfers", api.markAllBluetoothTransfersRead, api.getNotifications],
+    ["file batch creation", () => api.createFileBatch({ storagePoolId: "pool", operation: "trash", sourcePaths: ["a"] }), api.getNotifications],
+    ["file batch cancellation", () => api.cancelFileBatch("batch"), api.getNotifications],
+    ["alert", () => api.readMonitoringAlertIncident("a"), api.getMonitoringAlertIncidents],
+    ["alerts", api.readAllMonitoringAlertIncidents, api.getMonitoringAlertIncidents],
+    ["acknowledgement", () => api.acknowledgeMonitoringAlertIncident("a"), api.getMonitoringAlertIncidents]
+  ] as const)("separates pending lists and summaries across a successful %s write", async (_name, write, read) => {
+    const oldList = deferredResponse();
+    const oldSummary = deferredResponse();
+    const newList = deferredResponse();
+    const newSummary = deferredResponse();
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(oldList.promise)
+      .mockReturnValueOnce(oldSummary.promise)
+      .mockResolvedValueOnce(jsonResponse({ updated: 1 }))
+      .mockReturnValueOnce(newList.promise)
+      .mockReturnValueOnce(newSummary.promise);
+    vi.stubGlobal("fetch", fetchMock);
+    const before = Promise.all([read(), api.getNotificationsSummary()]);
+    await write();
+    const after = Promise.all([read(), api.getNotificationsSummary()]);
+    oldList.resolve(jsonResponse({ incidents: [{ id: "old" }], notifications: [{ id: "old" }] }));
+    oldSummary.resolve(jsonResponse({ unreadCount: 1 }));
+    await before;
+    const concurrent = Promise.all([read(), api.getNotificationsSummary()]);
+    newList.resolve(jsonResponse({ incidents: [], notifications: [] }));
+    newSummary.resolve(jsonResponse({ unreadCount: 0 }));
+    const [list, summary] = await after;
+    expect(await concurrent).toEqual([list, summary]);
+    expect(Array.isArray(list) ? list : list.notifications).toEqual([]);
+    expect(summary.unreadCount).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
   it("accepts an empty response for a revision-checked alert deletion", async () => {
@@ -283,4 +428,10 @@ function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     headers: { "Content-Type": "application/json" }
   });
+}
+
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>(nextResolve => { resolve = nextResolve; });
+  return { promise, resolve };
 }

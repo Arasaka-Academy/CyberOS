@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 当前会话与存储池 ref、通知领域回调和文件列表刷新能力。
  * [OUTPUT]: 审批、文件批处理、文件操作、Docker/VM 操作队列、操作记录与刷新方法。
- * [POS]: 工作队列运行时边界，仅在同一批处理明确进入终态时联动刷新。
+ * [POS]: 工作队列运行时边界，隔离过期通知快照，仅在同一批处理明确进入终态时联动刷新。
  * [PROTOCOL]: Update this header, then check AGENTS.md
  */
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
@@ -12,6 +12,8 @@ import {
   getNotifications,
   getOperations,
   getVmOperations,
+  invalidateNotificationReads,
+  notificationRevision,
   type AgentEvent,
   type CapabilityApproval,
   type DockerOperation,
@@ -109,6 +111,7 @@ export function useWorkQueueRuntime(options: WorkQueueRuntimeOptions): WorkQueue
     const context = optionsRef.current;
     const queueSessionId = context.activeSessionIdRef.current || null;
     const queueStoragePoolId = context.selectedStoragePoolIdRef.current;
+    const notificationsAtStart = notificationRevision();
     try {
       const [nextApprovals, nextOperations, nextFileBatches, nextDockerOperations, nextVmOperations, nextNotifications] = await Promise.all([
         queueSessionId ? getApprovals(queueSessionId) : Promise.resolve({ capabilityApprovals: [] }),
@@ -126,7 +129,7 @@ export function useWorkQueueRuntime(options: WorkQueueRuntimeOptions): WorkQueue
       setFileBatches(nextFileBatches);
       setDockerOperations(nextDockerOperations);
       setVmOperations(nextVmOperations);
-      context.applyNotificationList(nextNotifications);
+      if (notificationsAtStart === notificationRevision()) context.applyNotificationList(nextNotifications);
       setOperationsReady(true);
     } catch (error: unknown) {
       if (!queueScopeIsCurrent(queueSessionId, queueStoragePoolId, context.activeSessionIdRef, context.selectedStoragePoolIdRef)) {
@@ -182,6 +185,7 @@ export function useWorkQueueRuntime(options: WorkQueueRuntimeOptions): WorkQueue
     if (notificationRefreshTimerRef.current) clearTimeout(notificationRefreshTimerRef.current);
     notificationRefreshTimerRef.current = setTimeout(() => {
       notificationRefreshTimerRef.current = null;
+      invalidateNotificationReads();
       const refreshFileListing = notificationFileListingRefreshRef.current;
       notificationFileListingRefreshRef.current = false;
       void Promise.all([
@@ -207,6 +211,7 @@ export function useWorkQueueRuntime(options: WorkQueueRuntimeOptions): WorkQueue
     const reachedTerminal = reachedFileBatchTerminalState(previousActiveIds, fileBatches);
     activeFileBatchIdsRef.current = activeFileBatchIds(fileBatches);
     if (!reachedTerminal) return;
+    invalidateNotificationReads();
     const context = optionsRef.current;
     void Promise.all([context.refreshCurrentFileListingRef.current(), context.refreshNotifications()]);
   }, [fileBatches, selectedStoragePoolId]);

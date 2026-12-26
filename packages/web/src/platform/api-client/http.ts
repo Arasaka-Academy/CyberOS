@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 同源请求地址与 Fetch 参数。
- * [OUTPUT]: JSON 请求、指定字段读取、空响应与保留状态码和错误码的异常。
+ * [OUTPUT]: JSON 请求、在途读取复用、指定字段读取、空响应与保留状态码和错误码的异常。
  * [POS]: Web API 公共传输层。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -52,4 +52,18 @@ export async function fetchField<Key extends string, Value>(
 export async function fetchEmpty(url: string, init?: RequestInit): Promise<void> {
   const response = await fetch(url, init);
   await ensureOk(response);
+}
+
+/** Share only pending reads of the same URL and revision, even when an older request settles late. */
+export function sharedRead<T>(load: (url: string) => Promise<T>) {
+  const pending = new Map<string, { revision: number; request: Promise<T> }>();
+  return (url: string, revision: number): Promise<T> => {
+    const current = pending.get(url);
+    if (current?.revision === revision) return current.request;
+    const request = load(url).finally(() => {
+      if (pending.get(url)?.request === request) pending.delete(url);
+    });
+    pending.set(url, { revision, request });
+    return request;
+  };
 }

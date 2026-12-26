@@ -1,12 +1,13 @@
 /**
  * [INPUT]: 共享契约与同源 HTTP 接口。
- * [OUTPUT]: 目录、搜索、索引、预览、编辑和文件操作。
+ * [OUTPUT]: 目录、搜索、索引、预览、编辑、文件操作及批处理通知失效。
  * [POS]: Web API 领域客户端。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type * as Shared from "@cyberos/shared";
 import { type UploadProgress, uploadBinary } from "./upload.js";
 import { fetchEmpty, fetchField, fetchJson, jsonRequest } from "./http.js";
+import { notificationWrite } from "./notifications-api.js";
 
 export interface FileEntry {
   name: string;
@@ -213,7 +214,7 @@ export async function createFileBatch(input: {
   sourcePaths: string[];
   targetDirectory?: string;
 }): Promise<FileBatch> {
-  return fetchField("/api/files/batches", "batch", jsonRequest("POST", input));
+  return notificationWrite(fetchField("/api/files/batches", "batch", jsonRequest("POST", input)));
 }
 
 export async function getFileBatches(input: {
@@ -227,7 +228,7 @@ export async function getFileBatches(input: {
 }
 
 export async function cancelFileBatch(batchId: string): Promise<FileBatch> {
-  return fetchField(`/api/files/batches/${encodeURIComponent(batchId)}/cancel`, "batch", { method: "POST" });
+  return notificationWrite(fetchField(`/api/files/batches/${encodeURIComponent(batchId)}/cancel`, "batch", { method: "POST" }));
 }
 
 export async function extractFile(input: { storagePoolId: string; path: string }): Promise<ExtractFileResult> {

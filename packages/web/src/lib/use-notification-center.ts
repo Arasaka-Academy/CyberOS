@@ -1,10 +1,10 @@
 /**
  * [INPUT]: 依赖通知、蓝牙传输和监控告警 API。
- * [OUTPUT]: 提供通知中心状态、轮询和用户操作。
+ * [OUTPUT]: 提供通知中心状态、轮询、用户操作和过期响应隔离。
  * [POS]: 通知领域状态边界，供 AppShell 与通知中心复用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   acknowledgeMonitoringAlertIncident,
   getMonitoringAlertIncidents,
@@ -14,6 +14,7 @@ import {
   markAllNotificationsRead,
   markBluetoothTransferRead,
   markNotificationRead,
+  notificationRevision,
   readAllMonitoringAlertIncidents,
   readMonitoringAlertIncident,
   type BluetoothTransfer,
@@ -56,6 +57,7 @@ export function useNotificationCenter({ onError, pollIntervalMs = 30_000 }: UseN
   const [bluetoothUnreadCount, setBluetoothUnreadCount] = useState(0);
   const [alertUnreadCount, setAlertUnreadCount] = useState(0);
   const [notificationsLoading, setNotificationsLoading] = useState(true);
+  const latestRefresh = useRef(0);
 
   const applyNotificationList = useCallback((result: NotificationListResult) => {
     setNotifications(result.notifications);
@@ -66,21 +68,32 @@ export function useNotificationCenter({ onError, pollIntervalMs = 30_000 }: UseN
   }, []);
 
   const refreshNotifications = useCallback(async (showError = false) => {
+    const request = ++latestRefresh.current;
+    let revision = notificationRevision();
     try {
-      const [result, incidents, summary] = await Promise.all([
-        getNotifications(),
-        getMonitoringAlertIncidents(undefined, true),
-        getNotificationsSummary()
-      ]);
-      applyNotificationList(result);
-      setAlertIncidents(incidents);
-      setOperationUnreadCount(summary.operations);
-      setBluetoothUnreadCount(summary.bluetoothTransfers);
-      setAlertUnreadCount(summary.alerts);
+      while (request === latestRefresh.current) {
+        const [result, incidents, summary] = await Promise.all([
+          getNotifications(),
+          getMonitoringAlertIncidents(undefined, true),
+          getNotificationsSummary()
+        ]);
+        if (request !== latestRefresh.current) return;
+        // A single-item write updates only its own tab. Recover the other tabs too.
+        if (revision !== notificationRevision()) {
+          revision = notificationRevision();
+          continue;
+        }
+        applyNotificationList(result);
+        setAlertIncidents(incidents);
+        setOperationUnreadCount(summary.operations);
+        setBluetoothUnreadCount(summary.bluetoothTransfers);
+        setAlertUnreadCount(summary.alerts);
+        return;
+      }
     } catch (error) {
-      if (showError) onError(toErrorMessage(error));
+      if (showError && request === latestRefresh.current && revision === notificationRevision()) onError(toErrorMessage(error));
     } finally {
-      setNotificationsLoading(false);
+      if (request === latestRefresh.current) setNotificationsLoading(false);
     }
   }, [applyNotificationList, onError]);
 
@@ -104,7 +117,9 @@ export function useNotificationCenter({ onError, pollIntervalMs = 30_000 }: UseN
     try {
       const incident = await readMonitoringAlertIncident(id);
       setAlertIncidents(current => current.map(item => item.id === id ? incident : item));
+      const revision = notificationRevision();
       const summary = await getNotificationsSummary();
+      if (revision !== notificationRevision()) return;
       setOperationUnreadCount(summary.operations);
       setBluetoothUnreadCount(summary.bluetoothTransfers);
       setAlertUnreadCount(summary.alerts);

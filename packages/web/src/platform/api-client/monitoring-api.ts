@@ -1,11 +1,12 @@
 /**
  * [INPUT]: 共享契约与同源 HTTP 接口。
- * [OUTPUT]: 监控指标、告警、联系人、值班和路由策略。
+ * [OUTPUT]: 监控指标、告警及已读同步、联系人、值班和路由策略。
  * [POS]: Web API 领域客户端。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type * as Shared from "@cyberos/shared";
-import { fetchEmpty, fetchField, fetchJson, jsonRequest } from "./http.js";
+import { fetchEmpty, fetchField, fetchJson, jsonRequest, sharedRead } from "./http.js";
+import { notificationRevision, notificationWrite } from "./notifications-api.js";
 
 export type MonitoringCatalog = Shared.MonitoringCatalogResponse;
 export type MonitoringOverview = Shared.MonitoringOverviewResponse;
@@ -34,6 +35,8 @@ export type MonitoringHealthRouting = Shared.MonitoringHealthRouting;
 export type MonitoringAlertDelivery = Shared.MonitoringAlertDelivery;
 export type MonitoringAlertSummary = Shared.MonitoringAlertSummary;
 export type MonitoringSettings = Shared.MonitoringSettingsRecord;
+
+const readIncidents = sharedRead<MonitoringAlertIncident[]>(url => fetchField(url, "incidents"));
 
 export async function getMonitoringOverview(): Promise<MonitoringOverview> {
   return fetchJson("/api/monitoring/overview");
@@ -90,8 +93,7 @@ export async function getMonitoringAlertIncidents(
   const params = new URLSearchParams({ limit: "200" });
   if (status) params.set("status", status);
   if (groupHealthEpisodes) params.set("groupHealth", "true");
-  const query = `?${params.toString()}`;
-  return fetchField(`/api/monitoring/alerts/incidents${query}`, "incidents");
+  return readIncidents(`/api/monitoring/alerts/incidents?${params}`, notificationRevision());
 }
 
 export async function getMonitoringAlertIncident(id: string): Promise<MonitoringAlertIncidentDetail> {
@@ -103,7 +105,7 @@ export async function readMonitoringAlertIncident(id: string): Promise<Monitorin
 }
 
 export async function readAllMonitoringAlertIncidents(): Promise<number> {
-  return fetchField("/api/monitoring/alerts/incidents/read-all", "updated", { method: "POST" });
+  return notificationWrite(fetchField("/api/monitoring/alerts/incidents/read-all", "updated", { method: "POST" }));
 }
 
 export async function acknowledgeMonitoringAlertIncident(id: string): Promise<MonitoringAlertIncident> {
@@ -111,11 +113,11 @@ export async function acknowledgeMonitoringAlertIncident(id: string): Promise<Mo
 }
 
 async function alertIncidentAction(id: string, action: "read" | "acknowledge"): Promise<MonitoringAlertIncident> {
-  return fetchField(
+  return notificationWrite(fetchField(
     `/api/monitoring/alerts/incidents/${encodeURIComponent(id)}/${action}`,
     "incident",
     { method: "POST" }
-  );
+  ));
 }
 
 export async function getMonitoringAlertSilences(): Promise<MonitoringAlertSilence[]> {
