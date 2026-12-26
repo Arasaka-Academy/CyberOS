@@ -26,7 +26,6 @@ export interface PhotosSearchCorpus {
   assetsByCache: Map<number, string[]>;
   metadataIndex: PhotosMetadataIndexStatus;
   searchCounts: { indexed: number; total: number };
-  lexicalNoHits: Set<string>;
   allFacets?: PhotosQueryFacets;
 }
 
@@ -87,7 +86,7 @@ export class PhotosSearchCorpusCache {
     }
     const ids = JSON.stringify([...vectorIds].sort((a, b) => a - b));
     if (bytes + ids.length * 2 > this.maxBytes) return undefined;
-    this.corpus = { rows, keywords, vectorIds: ids, assetsByCache, lexicalNoHits: new Set(), searchCounts: { indexed: semanticIndexed, total: semanticTotal },
+    this.corpus = { rows, keywords, vectorIds: ids, assetsByCache, searchCounts: { indexed: semanticIndexed, total: semanticTotal },
       metadataIndex: { schemaVersion: PHOTOS_METADATA_SCHEMA_VERSION, total: rows.size, indexed, partial, pending: rows.size - indexed } };
     this.corpus.allFacets = photosCorpusFacets(this.corpus, [...rows.keys()]);
     return this.corpus;
