@@ -37,11 +37,11 @@ test("settings shell opens within 500ms while detail code and API are suspended"
   await readyApp(page);
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  await page.route(/\/components\/settings\/SettingsOverviewPage\.tsx(?:\?|$)/, async route => { await gate; await route.continue(); });
+  await page.route(/\/components\/settings\/Settings(?:Modal|OverviewPage)\.tsx(?:\?|$)/, async route => { await gate; await route.continue(); });
   await page.route("**/api/settings/system-info", async route => { await gate; await route.fulfill({ json: { info: null } }); });
   try {
     await page.getByRole("button", { name: "System settings", exact: true }).click();
-    await expect(page.locator(".settings-modal")).toBeVisible({ timeout: 500 });
+    await expect(page.getByRole("textbox", { name: "Search settings" })).toBeVisible({ timeout: 500 });
     await expect(page.locator(".settings-nav button")).toHaveCount(SETTINGS_SECTIONS.length);
     await page.screenshot({ path: info.outputPath("shell-pending-details.png") });
     await expect(page.getByRole("button", { name: "Close settings", exact: true })).toBeEnabled();
@@ -252,6 +252,29 @@ test("pending Provider startup is shared with settings and cannot reset an edite
     await expect(model).toHaveValue("startup-safe-draft");
     expect(reads).toBe(1);
   } finally { release(); }
+});
+
+test("mobile settings reads current Provider data after startup and on reopening", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixtures(page);
+  let reads = 0;
+  await page.route("**/api/settings/model-provider", async route => {
+    reads += 1;
+    await route.fulfill({ json: { settings: { ...provider, model: `model-${reads}` } } });
+  });
+  const startup = page.waitForResponse("**/api/settings/model-provider");
+  await page.goto("/");
+  await (await startup).finished();
+  const settings = page.locator('[data-app-id="settings"]');
+  for (const expectedReads of [2, 3]) {
+    await settings.click();
+    await section(page, /^Model Providers$/);
+    await expect(page.locator('input[placeholder="provider/model-name"]')).toHaveValue(`model-${expectedReads}`);
+    expect(reads).toBe(expectedReads);
+    await page.locator(".mobile-app-back:visible").click();
+    await page.locator(".mobile-app-back:visible").click();
+    await expect(settings).toBeVisible();
+  }
 });
 
 test("indexer configuration is usable before status finishes and a status retry reads no configuration", async ({ page }) => {

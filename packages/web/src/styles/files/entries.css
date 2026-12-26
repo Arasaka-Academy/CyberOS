@@ -21,6 +21,13 @@
   cursor: pointer;
 }
 
+/* Use the current responsive min-height even for skipped rows after a resize.
+   Search snippets still size to their content. */
+.file-list-entries > .file-row:not(:has(.file-name.is-search-result)) {
+  content-visibility: auto;
+  block-size: 0;
+}
+
 .file-row:not(.file-row-head):hover,
 .file-row:not(.file-row-head):focus-visible,
 .file-row.is-previewed {

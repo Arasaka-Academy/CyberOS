@@ -77,6 +77,48 @@ test("switching panels preserves file sorting and search text but clears batch s
   await expect(page.locator(".file-batch-toolbar")).toHaveCount(0);
 });
 
+for (const width of [1440, 390]) {
+  test(`the last file stays reachable and interactive after scrolling at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await fixtures(page);
+    await page.goto("/#/app/files");
+    const list = page.locator(".file-list");
+    const rows = list.locator(".file-list-entries .file-row");
+    await expect(rows).toHaveCount(100);
+    const last = rows.last();
+    await expect(last).not.toBeInViewport();
+    const height = await list.evaluate(node => {
+      const total = node.scrollHeight;
+      node.scrollTop = total;
+      return total;
+    });
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(last.locator(".file-name-text")).toBeVisible();
+    if (width === 390) {
+      const more = last.locator(".file-action-button-more");
+      await more.click();
+      await expect(page.getByRole("menuitem").first()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(more).toBeFocused();
+    } else {
+      await last.press("Control+Space");
+      await expect(last).toHaveAttribute("aria-selected", "true");
+      await page.keyboard.press("Escape");
+      await expect(last).toHaveAttribute("aria-selected", "false");
+      // Rows measured on mobile must not inflate the desktop scroll range.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(last.locator(".mobile-file-meta")).toBeVisible();
+      await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      await expect(last).toBeInViewport({ ratio: 1 });
+      await list.evaluate(node => { node.scrollTop = 0; });
+      await expect(rows.first()).toBeInViewport();
+      await page.setViewportSize({ width, height: 844 });
+      await expect(last.locator(".mobile-file-meta")).toHaveCount(0);
+    }
+    await expect.poll(() => list.evaluate(node => node.scrollHeight)).toBe(height);
+  });
+}
+
 test("file menu and rename dialog restore focus on cancel and lock during submission", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await fixtures(page);
