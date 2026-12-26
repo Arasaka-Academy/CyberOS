@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::json;
@@ -49,31 +51,41 @@ impl AlertStore {
                 })?
                 .collect::<Result<Vec<_>, _>>()?
         };
-        for (health_id, code, scope, severity, details) in &active {
-            let exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM monitoring_alert_incidents WHERE health_alert_id = ? AND status = 'firing')",
-                [health_id],
-                |row| row.get(0),
+        let firing_health_ids = {
+            let mut statement = transaction.prepare(
+                "SELECT health_alert_id FROM monitoring_alert_incidents \
+                 WHERE status = 'firing' AND health_alert_id IS NOT NULL",
             )?;
-            if exists {
+            statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<HashSet<_>, _>>()?
+        };
+        let cooldown_cutoff = iso(now_ms.saturating_sub(HEALTH_EPISODE_COOLDOWN_MS));
+        let mut recent_incidents_by_series = {
+            let mut statement = transaction.prepare(
+                "SELECT series_key, id FROM monitoring_alert_incidents \
+                 WHERE source = 'health' AND status = 'resolved' \
+                   AND resolved_at >= ? \
+                 ORDER BY resolved_at DESC",
+            )?;
+            let rows = statement.query_map([&cooldown_cutoff], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut incidents = HashMap::new();
+            for row in rows {
+                let (series_key, incident_id) = row?;
+                incidents.entry(series_key).or_insert(incident_id);
+            }
+            incidents
+        };
+        for (health_id, code, scope, severity, details) in &active {
+            if firing_health_ids.contains(health_id) {
                 continue;
             }
             let series_key = format!("{code}:{scope}");
             let title = format!("Health: {code}");
             let snapshot = json!({ "code": code, "scope": scope, "details": details });
-            let recent_incident: Option<String> = transaction
-                .query_row(
-                    "SELECT id FROM monitoring_alert_incidents \
-                     WHERE source = 'health' AND series_key = ? AND status = 'resolved' \
-                       AND resolved_at >= ? \
-                     ORDER BY resolved_at DESC LIMIT 1",
-                    params![
-                        series_key,
-                        iso(now_ms.saturating_sub(HEALTH_EPISODE_COOLDOWN_MS))
-                    ],
-                    |row| row.get(0),
-                )
-                .optional()?;
+            let recent_incident = recent_incidents_by_series.remove(&series_key);
             if let Some(incident_id) = recent_incident {
                 transaction.execute(
                     "UPDATE monitoring_alert_deliveries SET status = 'cancelled', updated_at = ? \
