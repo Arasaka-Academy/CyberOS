@@ -63,6 +63,7 @@ remote-keys.ts: 提供 isBackKey, isHomeKey。
 session-api.test.ts: session-api 的行为回归。
 session.test.ts: session 的行为回归。
 session.ts: 提供 LoadedSessionEntries, isAgentSession, loadEntriesForSession, loadFileListingForView。
+source-highlight.ts: 按需注册并复用预览、聊天、编辑器的语言高亮规则。
 spreadsheet-preview.ts: 提供 loadSpreadsheetPreview。
 storage-pool-settings.test.ts: storage-pool-settings 的行为回归。
 storage-pool-settings.ts: 提供 STORAGE_POOL_STORAGE_KEY, readStoredStoragePoolId, writeStoredStoragePoolId。

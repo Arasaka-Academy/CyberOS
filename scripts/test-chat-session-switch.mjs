@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖应用入口、隔离 API、跨区域与工具验收子集及 Playwright。
- * [OUTPUT]: 验证会话切换、跨区域状态、工具摘要、轮次重置和凭据输入。
+ * [OUTPUT]: 验证会话切换、流式代码高亮、跨区域状态、工具摘要、轮次重置和凭据输入。
  * [POS]: 聊天浏览器验收入口，不调用真实能力。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -264,6 +264,7 @@ test("a completed burst catches up within 250ms without replaying or breaking Ma
   await expect(message.locator("li")).toHaveCount(2);
   await expect(message.locator("a")).toHaveAttribute("href", "https://example.com/");
   await expect(message.locator("code.hljs")).toHaveText("const answer = 42;");
+  await expect(message.locator("code .hljs-keyword")).toHaveText("const");
   await expect(message.locator('[role="status"]')).toHaveText(content);
   assert.deepEqual(errors, []);
 });
@@ -353,6 +354,7 @@ test("reduced motion shows code immediately but defers highlighting and reader a
   await expect(message.locator("[role=status]")).toBeEmpty();
   emitChatEvent(42, "message_end", content);
   await expect(message.locator("code.hljs")).toHaveText("const greeting = '你好 👩🏽‍💻';");
+  await expect(message.locator("code .hljs-keyword")).toHaveText("const");
   await expect(message.locator("[role=status]")).toHaveText(content);
   assert.deepEqual(errors, []);
 });

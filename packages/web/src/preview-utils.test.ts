@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { describeTextPreview, highlightSource, parseDelimitedTablePreview, resolveMarkdownLink } from "./preview-utils.js";
+import { highlightSource } from "./lib/source-highlight.js";
+import { describeTextPreview, parseDelimitedTablePreview, resolveMarkdownLink } from "./preview-utils.js";
 
 describe("preview utilities", () => {
   it("detects common code and structured text preview types from file names", () => {

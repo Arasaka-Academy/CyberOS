@@ -14,8 +14,28 @@ import {
 } from "../../api.js";
 import type { PhotoLocationBounds } from "@cyberos/shared";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import { i18n } from "../../i18n/index.js";
+import mapStylesUrl from "../../styles/photos/maplibre.css?url";
 
 const WORLD_BOUNDS: PhotoLocationBounds = { kind: "bounds", west: -180, south: -85, east: 180, north: 85 };
+let mapStyles: Promise<void> | undefined;
+
+function loadMapStyles(): Promise<void> {
+  // Share pending loads across mounts, but allow a new request after a network error.
+  mapStyles ??= new Promise<void>((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = mapStylesUrl;
+    link.onload = () => resolve();
+    link.onerror = () => {
+      link.remove();
+      mapStyles = undefined;
+      reject(new Error(i18n.t("workspace.photos.mapStyleFailed")));
+    };
+    document.head.append(link);
+  });
+  return mapStyles;
+}
 
 function mapPalette() {
   const { scheme, mode } = getAppearance();
@@ -165,7 +185,11 @@ export function PhotoMapView({
     if (!settings || mapStatus.download.state !== "ready" || !hostRef.current) return undefined;
     let disposed = false;
     let removeProtocol: (() => void) | null = null;
-    void Promise.all([import("maplibre-gl"), import("pmtiles")]).then(([mapModule, pmtilesModule]) => {
+    void Promise.all([
+      import("maplibre-gl"),
+      import("pmtiles"),
+      loadMapStyles()
+    ]).then(([mapModule, pmtilesModule]) => {
       if (disposed || !hostRef.current) return;
       const maplibre = mapModule;
       const protocol = new pmtilesModule.Protocol();
@@ -237,7 +261,9 @@ export function PhotoMapView({
         if (count === 1 && assetId) void openAssetRef.current(assetId);
         else map.easeTo({ center: coordinates, zoom: Math.min(map.getZoom() + 2, settings.maxZoom) });
       });
-    }).catch((error) => errorRef.current(error instanceof Error ? error.message : String(error)));
+    }).catch((error) => {
+      if (!disposed) errorRef.current(error instanceof Error ? error.message : String(error));
+    });
     return () => {
       disposed = true;
       mapRef.current?.remove();

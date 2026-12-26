@@ -1,7 +1,63 @@
 import { expect, test } from "@playwright/test";
-import { fixtures } from "./fixtures.js";
+import { fixtures, stamp } from "./fixtures.js";
 
 const downloadModule = /\/HttpDownloaderPanel(?:\.tsx|-[A-Za-z0-9_-]+\.js)(?:\?|$)/;
+
+for (const outcome of ["slow", "missing"]) {
+  test(`a ${outcome} highlighter keeps the latest editor draft readable`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await fixtures(page);
+    const source = 'const original = "<img src=x>";';
+    const draft = 'const latest = "<script>local</script>";';
+    const meta = {
+      name: "file.ts", path: "file.ts", kind: "file", isSafe: true, sizeBytes: source.length,
+      modifiedAt: stamp, previewKind: "text", mimeType: "text/plain"
+    };
+    await page.route("**/api/files?*", route => route.fulfill({ json: { entries: [meta], git: null } }));
+    await page.route("**/api/files/meta?*", route => route.fulfill({ json: { meta } }));
+    await page.route("**/api/files/{text,edit-text}?*", route => route.fulfill({
+      json: { path: meta.path, content: source, truncated: false, maxBytes: 65536, modifiedAt: stamp }
+    }));
+    const highlighter = /\/source-highlight(?:\.ts|-[\w-]+\.js)(?:\?|$)/;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let requests = 0;
+    await page.route(highlighter, async route => {
+      requests++;
+      await gate;
+      if (outcome === "missing") await route.fulfill({ status: 404, body: "Not Found" });
+      else await route.continue();
+    });
+    try {
+      await page.goto(`${process.env.CYBEROS_MODULE_TEST_BASE_URL ?? ""}/#/app/files`);
+      const file = page.locator(".file-name-text").filter({ hasText: "file.ts" });
+      await expect(file).toBeVisible();
+      expect(requests).toBe(0);
+      await file.click();
+      const preview = page.locator(".file-preview-dialog .text-preview code");
+      await expect(preview).toHaveText(source);
+      await expect(preview.locator("img")).toHaveCount(0);
+      await expect.poll(() => requests).toBe(1);
+      await page.locator(".file-preview-actions button").first().click();
+      const input = page.locator(".editor-textarea");
+      await expect(input).toHaveValue(source);
+      await input.fill(draft);
+      const displayed = page.locator(".editor-highlight code");
+      await expect(displayed).toHaveText(draft);
+      await expect(displayed.locator(".hljs-keyword")).toHaveCount(0);
+      const response = page.waitForResponse(highlighter);
+      release();
+      expect((await response).status()).toBe(outcome === "missing" ? 404 : 200);
+      if (outcome === "slow") await expect(displayed.locator(".hljs-keyword")).toHaveText("const");
+      await expect(displayed).toHaveText(draft);
+      await expect(displayed.locator("script")).toHaveCount(0);
+      await expect(input).toHaveValue(draft);
+      expect(requests).toBe(1);
+    } finally {
+      release();
+    }
+  });
+}
 
 for (const width of [1440, 390]) {
   test(`a missing download module preserves navigation and drafts at ${width}px`, async ({ page }, testInfo) => {
@@ -36,6 +92,40 @@ for (const width of [1440, 390]) {
     await expect(panel.getByRole("alert").filter({ hasText: "面板加载失败" })).toHaveCount(0);
   });
 }
+
+test("map styles load only on demand and retry after a failed request", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixtures(page);
+  await page.route("**/api/photos/map/settings", route => route.fulfill({ json: {
+    settings: { bounds: [-180, -85, 180, 85], minZoom: 0, maxZoom: 1 },
+    map: { name: "Offline", version: "1" }, download: { state: "ready" }
+  } }));
+  await page.route("**/api/photos/map/query", route => route.fulfill({
+    json: { clusters: [], metadataIndex: { pending: false, indexed: 80, total: 80 } }
+  }));
+  let attempts = 0;
+  const sheet = page.locator('link[rel="stylesheet"][href*="maplibre"]');
+  await page.route(/\/maplibre(?:-[\w-]+)?\.css(?:\?|$)/, async route => {
+    if (route.request().resourceType() !== "stylesheet") return route.continue();
+    attempts++;
+    if (attempts === 1) return route.fulfill({ status: 503, body: "Unavailable" });
+    return route.continue();
+  });
+  await page.goto(`${process.env.CYBEROS_MODULE_TEST_BASE_URL ?? ""}/#/app/photos`);
+  await expect(page.locator(".photo-tile")).toHaveCount(80);
+  expect(attempts).toBe(0);
+  const map = page.getByRole("tab", { name: "Map", exact: true });
+  await map.click();
+  await expect(page.getByText("Map styles failed to load. Reopen the map to retry.")).toBeVisible();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.locator(".photo-maplibre canvas")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Timeline", exact: true }).click();
+  await expect(page.locator(".photo-maplibre")).toHaveCount(0);
+  await map.click();
+  await expect(sheet).toHaveCount(1);
+  await expect.poll(() => sheet.evaluate(link => Boolean((link as HTMLLinkElement).sheet))).toBe(true);
+  expect(attempts).toBe(2);
+});
 
 test("a terminal module that fails in the background preserves the current panel", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

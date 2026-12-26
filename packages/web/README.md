@@ -82,7 +82,9 @@ App 并非统一全局 store：一些业务数据由 App 通过 props/callback �
 
 [终端标签](src/components/workspace/terminal/useTerminalTabs.ts) 处理加载、切换与互斥操作。终端用 xterm/FitAddon 接收输出并发送输入与 resize，经 API WebSocket 接到 terminald。[监控订阅](src/lib/use-monitoring-data.ts) 只在页面可见时开启。[事件合并](src/lib/monitoring-stream.ts) 保留选定时间窗，遇到重连或序列缺口时重新读取快照。下载使用独立任务 SSE。
 
-文件编辑保存带 `expectedModifiedAt`，冲突时阻止自动覆盖；关闭前有未保存修改会尝试保存，失败保留弹窗。Office 预览按需加载渲染器、支持取消并清理资源，链接受协议限制；Markdown 不应作为执行原始 HTML 的通道。
+文件编辑保存带 `expectedModifiedAt`，冲突时阻止自动覆盖。关闭前有未保存修改会尝试保存，失败保留弹窗。Office 预览按需加载渲染器、支持取消并清理资源，链接受协议限制。Markdown 不应作为执行原始 HTML 的通道。
+
+聊天、文件预览和编辑器共用 [HighlightedCode](src/components/common/HighlightedCode.tsx)。遇到需要高亮的代码时才加载语言规则，等待或加载失败时仍可查看和编辑原文。相册在离线地图就绪后并行加载地图引擎和样式，快速重开也会等待样式就绪再创建画布。若样式下载失败，重新打开地图即可重试。
 
 ## 播放与媒体所有权
 

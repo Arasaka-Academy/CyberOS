@@ -1,11 +1,12 @@
 /**
  * [INPUT]: 用户或 Agent 消息、工作区根目录与打开路径动作。
  * [OUTPUT]: 用户纯文本、Agent Markdown 和可操作的工作区路径。
- * [POS]: 打字期间保留路径语义并延后高亮代码。
+ * [POS]: 打字期间保留路径语义，完成后按需加载代码高亮。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Button as UiButton } from "@cyberos/ui";
 import { Fragment, type ReactNode } from "react";
+import { HighlightedCode } from "../common/HighlightedCode.js";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { TranscriptMessage } from "../../api.js";
@@ -16,7 +17,6 @@ import {
   splitWorkspaceMessagePaths,
   type WorkspaceMessagePath
 } from "../../lib/chat-paths.js";
-import { highlightSource } from "../../preview-utils.js";
 
 export function ChatMessageContent({
   role,
@@ -86,13 +86,7 @@ export function ChatMessageContent({
               return <code className={className}>{children}</code>;
             }
 
-            const highlighted = highlightSource(String(children).replace(/\n$/, ""), language);
-            return (
-              <code
-                className={`hljs language-${highlighted.language}`}
-                dangerouslySetInnerHTML={{ __html: highlighted.html }}
-              />
-            );
+            return <HighlightedCode markdown source={String(children).replace(/\n$/, "")} language={language} />;
           },
           pre: ({ children, node: _node }) => <pre className="message-code-block">{children}</pre>
         }}

@@ -1,5 +1,6 @@
 import { Button as UiButton, EmptyState } from "@cyberos/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HighlightedCode } from "../common/HighlightedCode.js";
 import ReactMarkdown from "react-markdown";
 import {
   AlertTriangle,
@@ -29,7 +30,6 @@ import {
 } from "../../lib/video-progress.js";
 import {
   describeTextPreview,
-  highlightSource,
   parseDelimitedTablePreview,
   resolveMarkdownLink,
   type DelimitedTablePreview,
@@ -337,7 +337,6 @@ function TextPreviewPanel({
         : null,
     [content, descriptor.delimiter, descriptor.structuredKind, locale, t]
   );
-  const highlighted = useMemo(() => highlightSource(content, descriptor.language), [content, descriptor.language]);
   const availableModes = getTextPreviewModes(descriptor, tablePreview);
   const fallbackMode = availableModes[0] ?? "source";
   const resetMode = availableModes.includes(defaultMode) ? defaultMode : fallbackMode;
@@ -376,7 +375,9 @@ function TextPreviewPanel({
       ) : activeMode === "table" && tablePreview ? (
         <DelimitedTable preview={tablePreview} locale={locale} />
       ) : (
-        <SourcePreview html={highlighted.html} language={highlighted.language} />
+        <pre className={`text-preview language-${descriptor.language ?? "plaintext"}`}>
+          <HighlightedCode source={content} language={descriptor.language} />
+        </pre>
       )}
     </div>
   );
@@ -424,8 +425,7 @@ function MarkdownPreview({
               return <code className={className}>{children}</code>;
             }
 
-            const highlighted = highlightSource(String(children).replace(/\n$/, ""), language);
-            return <code className={`hljs language-${highlighted.language}`} dangerouslySetInnerHTML={{ __html: highlighted.html }} />;
+            return <HighlightedCode markdown source={String(children).replace(/\n$/, "")} language={language} />;
           },
           pre: ({ children, node: _node }) => <pre className="markdown-code-block">{children}</pre>
         }}
@@ -472,14 +472,6 @@ function DelimitedTable({ preview, locale }: { preview: DelimitedTablePreview; l
         </div>
       ) : null}
     </div>
-  );
-}
-
-function SourcePreview({ html, language }: { html: string; language: string }) {
-  return (
-    <pre className={`text-preview language-${language}`}>
-      <code dangerouslySetInnerHTML={{ __html: html }} />
-    </pre>
   );
 }
 

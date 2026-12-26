@@ -11,7 +11,7 @@ file-type-utils.test.ts: file-type-utils 的行为与契约验证。
 file-type-utils.ts: 公开 FileVisualKind, FileVisualInput, FileVisualDescriptor, FILE_TYPE_LABELS 等接口。
 main.tsx: React 挂载入口。
 preview-utils.test.ts: preview-utils 的行为与契约验证。
-preview-utils.ts: 公开 StructuredPreviewKind, DelimitedPreviewDelimiter, TextPreviewDescriptor, HighlightedSource 等接口。
+preview-utils.ts: 识别文本预览类型、解析表格并处理 Markdown 链接。
 styles.css: Web 样式分层入口；下载多选等交互适配位于 app 层。
 vite-env.d.ts: vite-env.d 模块入口或运行脚本。
 components/: React 页面与界面组件。
@@ -23,6 +23,7 @@ mobile/: 手机导航与布局。
 platform/: 与界面无关的浏览器基础设施，包括领域 REST 客户端。
 styles/: 视觉样式。
 tv/: tv 子模块。
+components/common/HighlightedCode.tsx: 聊天、文件预览和编辑器共享的按需高亮代码。
 components/common/NumberField.tsx: 监控、告警和索引设置共用的非空数字输入。
 components/media/: 音乐与影视共用的搜索、刷新、封面和分页合并。
 components/photos/: 照片查询、批量操作、时间轴与预览。

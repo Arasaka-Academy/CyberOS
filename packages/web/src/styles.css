@@ -1,11 +1,10 @@
 /* [INPUT]: 共享主题、CyberUI 适配与各业务模块样式。
  * [OUTPUT]: 明确 legacy、components 与 app 的层叠顺序。
- * [POS]: Web 样式组合入口；交互模块在 app 层覆盖共享外观。
+ * [POS]: Web 常驻样式入口，地图引擎样式随离线地图加载。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 @layer theme, base, legacy, components, app, utilities;
 @import "@js-preview/excel/lib/index.css" layer(legacy);
-@import "maplibre-gl/dist/maplibre-gl.css" layer(legacy);
 @import "./styles/base.css" layer(legacy);
 @import "./styles/select.css" layer(legacy);
 @import "./styles/switch.css" layer(legacy);

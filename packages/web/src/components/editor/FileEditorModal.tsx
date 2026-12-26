@@ -12,7 +12,8 @@ import {
 import { formatBytes, formatTime } from "../../i18n/format.js";
 import type { SupportedLocale } from "../../i18n/locale.js";
 import { toErrorMessage } from "../../lib/format.js";
-import { describeTextPreview, highlightSource } from "../../preview-utils.js";
+import { HighlightedCode } from "../common/HighlightedCode.js";
+import { describeTextPreview } from "../../preview-utils.js";
 
 type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "conflict" | "error";
 type Translate = (key: string, options?: Record<string, unknown>) => string;
@@ -48,10 +49,6 @@ export function FileEditorModal({
   const blocked = saveStatus === "conflict";
   const contentBytes = useMemo(() => new TextEncoder().encode(content).length, [content]);
   const descriptor = useMemo(() => describeTextPreview(meta.name, meta.mimeType), [meta.mimeType, meta.name]);
-  const highlighted = useMemo(
-    () => highlightSource(editorHighlightContent(content), descriptor.language),
-    [content, descriptor.language]
-  );
   const status = useMemo(
     () => editorStatusLabel({ dirty, error, loading, saveStatus, t: translate }),
     [dirty, error, loading, saveStatus, translate]
@@ -187,8 +184,8 @@ export function FileEditorModal({
           </UiButton></>} />
 
         <div className={`editor-code-surface${loading ? " is-loading" : ""}`}>
-          <pre ref={highlightRef} className={`editor-highlight language-${highlighted.language}`} aria-hidden="true">
-            <code dangerouslySetInnerHTML={{ __html: highlighted.html }} />
+          <pre ref={highlightRef} className={`editor-highlight language-${descriptor.language ?? "plaintext"}`} aria-hidden="true">
+            <HighlightedCode source={editorHighlightContent(content)} language={descriptor.language} />
           </pre>
           <textarea
             className="editor-textarea"
