@@ -1,6 +1,6 @@
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
@@ -168,16 +168,39 @@ impl Db {
                 let mut statement=transaction.prepare("SELECT entry_json FROM music_scan_entries WHERE scan_id=? AND relative_path>? ORDER BY relative_path LIMIT 100").map_err(IndexerError::database)?;
                 statement.query_map(params![task.id,after],|row|row.get::<_,String>(0)).map_err(IndexerError::database)?.collect::<Result<Vec<_>,_>>().map_err(IndexerError::database)?
             };
+            let entries = entries
+                .into_iter()
+                .map(|json| serde_json::from_str::<MusicScanEntry>(&json).map_err(IndexerError::database))
+                .collect::<Result<Vec<_>, _>>()?;
+            let old_albums = if entries.is_empty() {
+                HashMap::new()
+            } else {
+                let mut statement = transaction
+                    .prepare(&format!(
+                        "SELECT relative_path, album_id FROM music_tracks WHERE storage_pool_id=? AND relative_path IN ({})",
+                        std::iter::repeat_n("?", entries.len()).collect::<Vec<_>>().join(",")
+                    ))
+                    .map_err(IndexerError::database)?;
+                let mut values = Vec::with_capacity(entries.len() + 1);
+                values.push(task.pool.id.clone());
+                values.extend(entries.iter().map(|entry| entry.relative_path.clone()));
+                statement
+                    .query_map(params_from_iter(values), |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .map_err(IndexerError::database)?
+                    .collect::<Result<HashMap<_, _>, _>>()
+                    .map_err(IndexerError::database)?
+            };
             let mut last=None; let mut added=0; let mut updated=0;
-            for json in entries {
-                let entry: MusicScanEntry=serde_json::from_str(&json).map_err(IndexerError::database)?;
+            for entry in entries {
                 let metadata=&entry.metadata;
-                let old_album: Option<String> = transaction.query_row("SELECT album_id FROM music_tracks WHERE storage_pool_id=? AND relative_path=?", params![task.pool.id,entry.relative_path], |row| row.get(0)).optional().map_err(IndexerError::database)?;
+                let old_album = old_albums.get(&entry.relative_path);
                 let album_id=album_key(&task.pool.id,std::path::Path::new(&entry.relative_path),&metadata.album,&metadata.album_artists,metadata.musicbrainz_release_id.as_deref());
                 transaction.execute("INSERT INTO music_tracks(id,source_id,storage_pool_id,relative_path,title,album_id,album,artists_json,album_artists_json,genres_json,year,track_number,disc_number,duration_seconds,bitrate,sample_rate,bit_depth,musicbrainz_recording_id,musicbrainz_release_id,artwork_key,lyrics_text,lyrics_format,size_bytes,mtime_ms,metadata_signature,scan_generation,missing,added_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?) ON CONFLICT(storage_pool_id,relative_path) DO UPDATE SET source_id=excluded.source_id,title=excluded.title,album_id=excluded.album_id,album=excluded.album,artists_json=excluded.artists_json,album_artists_json=excluded.album_artists_json,genres_json=excluded.genres_json,year=excluded.year,track_number=excluded.track_number,disc_number=excluded.disc_number,duration_seconds=excluded.duration_seconds,bitrate=excluded.bitrate,sample_rate=excluded.sample_rate,bit_depth=excluded.bit_depth,musicbrainz_recording_id=excluded.musicbrainz_recording_id,musicbrainz_release_id=excluded.musicbrainz_release_id,artwork_key=excluded.artwork_key,lyrics_text=excluded.lyrics_text,lyrics_format=excluded.lyrics_format,size_bytes=excluded.size_bytes,mtime_ms=excluded.mtime_ms,metadata_signature=excluded.metadata_signature,scan_generation=excluded.scan_generation,missing=0,updated_at=excluded.updated_at",params![Uuid::new_v4().to_string(),task.source_id,task.pool.id,entry.relative_path,metadata.title,album_id,metadata.album,serde_json::to_string(&metadata.artists).map_err(IndexerError::database)?,serde_json::to_string(&metadata.album_artists).map_err(IndexerError::database)?,serde_json::to_string(&metadata.genres).map_err(IndexerError::database)?,metadata.year,metadata.track_number,metadata.disc_number,metadata.duration_seconds,metadata.bitrate,metadata.sample_rate,metadata.bit_depth,metadata.musicbrainz_recording_id,metadata.musicbrainz_release_id,metadata.artwork_key,metadata.lyrics_text,metadata.lyrics_format,i64::try_from(entry.size_bytes).map_err(IndexerError::database)?,entry.mtime_ms,entry.metadata_signature,task.generation,now(),now()]).map_err(IndexerError::database)?;
                 if let Some(old_album) = old_album {
                     updated += 1;
-                    if old_album != album_id {
+                    if *old_album != album_id {
                         transaction.execute("INSERT OR IGNORE INTO music_favorites(kind,entity_id,created_at) SELECT 'album',?,created_at FROM music_favorites WHERE kind='album' AND entity_id=?",params![album_id,old_album]).map_err(IndexerError::database)?;
                     }
                 } else { added += 1; }
