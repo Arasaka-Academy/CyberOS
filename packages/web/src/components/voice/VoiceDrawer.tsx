@@ -1,5 +1,5 @@
 import { Button as UiButton, DialogActions, DialogHeader, EmptyState, Notice, StatusBadge } from "@cyberos/ui";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, ArrowUpRight, AudioLines, Bot, Check, CircleStop, Mic, Pause, Play, RotateCcw, Send, Settings, ShieldCheck, X } from "lucide-react";
 import type { VoiceMedia, VoiceTurnRecord } from "@cyberos/shared";
@@ -20,6 +20,7 @@ export function VoiceButton({ open, unread, state, onClick }: { open: boolean; u
 }
 export const voiceTime = (seconds: number) => `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.floor(Math.max(0, seconds) % 60)).padStart(2, "0")}`;
 const clipsFor = (media: VoiceMedia[]): VoiceClip[] => media.map((clip) => ({ url: `/api/audio/media/${clip.id}`, duration: clip.durationMs / 1000 }));
+const formatVoiceTimestamp = (formatter: Intl.DateTimeFormat, value: Date): string => Number.isNaN(value.getTime()) ? value.toString() : formatter.format(value);
 
 export function VoiceDrawer({ open, onClose, history, onOpenSession, onOpenSettings }: {
   open: boolean;
@@ -51,6 +52,8 @@ export function VoiceDrawer({ open, onClose, history, onOpenSession, onOpenSetti
   const scrollPosition = useRef<number | null>(null);
   const previousHeight = useRef<number | null>(null);
   const previousStamp = useRef("");
+  const dateFormatter = useMemo(() => new Intl.DateTimeFormat(i18n.language), [i18n.language]);
+  const timeFormatter = useMemo(() => new Intl.DateTimeFormat(i18n.language, { hour: "2-digit", minute: "2-digit" }), [i18n.language]);
   usePopoverBack(open, onClose, 9);
   const deactivate = useCallback(() => {
     eligibility.current++; pending.current.clear(); stopRecording(); stopPlayback();
@@ -195,9 +198,9 @@ export function VoiceDrawer({ open, onClose, history, onOpenSession, onOpenSetti
           {history.items.map((turn, index) => {
             const date = new Date(turn.createdAt);
             const previous = history.items[index - 1];
-            const dateKey = date.toLocaleDateString(i18n.language);
-            const showDate = !previous || new Date(previous.createdAt).toLocaleDateString(i18n.language) !== dateKey;
-            const time = date.toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" });
+            const dateKey = formatVoiceTimestamp(dateFormatter, date);
+            const showDate = !previous || formatVoiceTimestamp(dateFormatter, new Date(previous.createdAt)) !== dateKey;
+            const time = formatVoiceTimestamp(timeFormatter, date);
             return <Fragment key={turn.recordingId}>
               {showDate ? <div className="voice-date"><span>{dateKey}</span></div> : null}
               <article className="voice-turn" data-recording-id={turn.recordingId}>
@@ -208,7 +211,7 @@ export function VoiceDrawer({ open, onClose, history, onOpenSession, onOpenSetti
                   </div>
                 </div>
                 {turn.assistantText || turn.awaitingApproval || turn.status !== "transcribing" ? <div className="voice-message" data-role="assistant">
-                  <div className="voice-message-meta"><Bot size={12} aria-hidden="true" /><span>Agent</span><time dateTime={turn.updatedAt}>{new Date(turn.updatedAt).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}</time></div>
+                  <div className="voice-message-meta"><Bot size={12} aria-hidden="true" /><span>Agent</span><time dateTime={turn.updatedAt}>{formatVoiceTimestamp(timeFormatter, new Date(turn.updatedAt))}</time></div>
                   <div className="voice-bubble">
                     {turn.assistantText ? <p>{turn.assistantText}</p> : null}
                     {turn.awaitingApproval ? <UiButton variant="secondary" type="button" className="voice-approval" onClick={() => { if (session) { onClose(); onOpenSession(session); } }}><ShieldCheck size={15} aria-hidden="true" />{t("voice.approval") }<ArrowUpRight size={14} aria-hidden="true" /></UiButton>

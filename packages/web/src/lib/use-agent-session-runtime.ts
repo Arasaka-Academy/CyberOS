@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 工作区路径、队列刷新、通知跳转和界面回调。
- * [OUTPUT]: 会话导航、聊天记录与 Agent 任务和投递状态。
+ * [OUTPUT]: 会话列表刷新与目标查找、会话导航、聊天记录与 Agent 任务和投递状态。
  * [POS]: 应用级会话运行时，先恢复快照再接入当前会话的单路 SSE。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -54,6 +54,7 @@ export interface AgentSessionRuntimeState extends AgentTurnState {
   transcriptPhase: TranscriptState["phase"];
   transcriptRef: { current: HTMLDivElement | null };
   reloadSessions: () => Promise<boolean>;
+  findSessionAndRefreshList: (sessionId: string) => Promise<SessionSummary | undefined>;
   onSessionUpdate: (session: Session) => void;
   selectSession: (session: SessionSummary) => Promise<void>;
   openBrowserNotificationSession: (sessionId: string) => Promise<void>;
@@ -95,6 +96,13 @@ export function useAgentSessionRuntime(options: UseAgentSessionRuntimeOptions): 
     const nextSessions = await getSessions();
     setSessions(nextSessions);
     return true;
+  }, []);
+
+  const findSessionAndRefreshList = useCallback(async (sessionId: string) => {
+    const nextSessions = await getSessions();
+    const target = nextSessions.find((item) => item.id === sessionId);
+    if (target) setSessions(nextSessions);
+    return target;
   }, []);
 
   const {
@@ -364,6 +372,7 @@ export function useAgentSessionRuntime(options: UseAgentSessionRuntimeOptions): 
     transcriptRef,
     ...turn,
     reloadSessions,
+    findSessionAndRefreshList,
     onSessionUpdate,
     selectSession,
     openBrowserNotificationSession,

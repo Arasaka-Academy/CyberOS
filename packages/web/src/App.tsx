@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 应用壳层、各领域运行时及跨区域动作。
+ * [INPUT]: 应用壳层、各领域运行时及语音会话等跨区域动作。
  * [OUTPUT]: 根 Provider、移动主屏、聊天、通知、分栏、工作区与全局浮层。
  * [POS]: Web 应用入口，协调共享状态和副作用，面板参数由 components/app 组合。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -17,7 +17,6 @@ import { MobileHome } from "./mobile/MobileHome.js";
 import {
   getFileBlobUrl,
   getFileVideoUrl,
-  getSessions,
   requestSystemPower,
   type FileMeta,
   type SystemPowerAction,
@@ -178,7 +177,7 @@ function AppContent() {
   });
   const {
     activeSessionId, session, transcriptRef, setComposerPath,
-    reloadSessions, onSessionUpdate, selectSession, openBrowserNotificationSession
+    reloadSessions, findSessionAndRefreshList, onSessionUpdate, selectSession, openBrowserNotificationSession
   } = agentSession;
   const chatActive = !navigation.compact || navigation.route === "agent";
   useBrowserNotifications({
@@ -312,10 +311,8 @@ function AppContent() {
   }
 
   function openVoiceSession(sessionId: string) {
-    void getSessions().then(async (nextSessions) => {
-      const session = nextSessions.find((item) => item.id === sessionId);
+    void findSessionAndRefreshList(sessionId).then(async (session) => {
       if (!session) return;
-      await reloadSessions();
       hideSettings();
       navigation.openApp("agent");
       await selectSession(session);

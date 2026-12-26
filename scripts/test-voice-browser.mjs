@@ -52,7 +52,7 @@ function audioBytes() {
 }
 async function open(t, options = {}) {
   state = { items: Array.from({ length: 35 }, (_, index) => turn(index + 1)), enabled: true, configured: true, maxSeconds: 30, failUpload: false, uploads: [], accepted: new Map(), failHistory: false,
-    sessions: [session, chatSession], createdChats: [], deletedSessions: [], transcriptRequests: [], ...options.state };
+    sessions: [session, chatSession], sessionReads: 0, createdChats: [], deletedSessions: [], transcriptRequests: [], ...options.state };
   const context = await browser.newContext({ viewport: { width: options.width ?? 1440, height: options.height ?? 900 }, locale: options.locale ?? "en-US", reducedMotion: options.motion ?? "no-preference" });
   t.after(() => context.close());
   if (options.withoutRandomUUID) await context.addInitScript(() => {
@@ -94,6 +94,8 @@ async function open(t, options = {}) {
         state.createdChats.push(created); state.sessions = [created, ...state.sessions];
         return route.fulfill({ json: { session: created } });
       }
+      state.sessionReads++;
+      if (state.failSessions) return route.fulfill({ status: 503, json: { error: "Sessions unavailable" } });
       return route.fulfill({ json: { sessions: state.sessions } });
     }
     if (/^\/api\/sessions\/[^/]+$/.test(path) && route.request().method() === "DELETE") {
@@ -195,6 +197,7 @@ test("deleting the final ordinary session never falls back to system voice", asy
 });
 test("voice button retains full conversation and approval access without a voice list item", async context => {
   const { page } = await open(context);
+  const before = state.sessionReads;
   await page.getByRole("button", { name: "Open full conversation", exact: true }).click();
   await expect(page.locator(".voice-drawer")).toHaveCount(0);
   await expect(page.locator(".chat-header h2")).toHaveText("System voice session");
@@ -203,6 +206,45 @@ test("voice button retains full conversation and approval access without a voice
   await expect(page.locator(".session-item[aria-current='page']")).toHaveCount(0);
   await page.locator(".session-item").click();
   await expect(page.locator(".chat-header h2")).toHaveText("Workspace chat");
+  assert.equal(state.sessionReads - before, 1);
+});
+test("voice navigation refreshes the list once without reloading the active transcript", async context => {
+  const { page } = await open(context);
+  const jump = page.getByRole("button", { name: "Open full conversation", exact: true });
+  await jump.click();
+  await expect(page.locator(".chat-header h2")).toHaveText("System voice session");
+  await expect(page.locator(".transcript")).toHaveAttribute("aria-busy", "false");
+  await page.locator(".voice-entry").click();
+  const before = state.sessionReads;
+  state.sessions.push({ ...chatSession, id: "new-chat", firstMessage: "New chat" });
+  await jump.click();
+  await expect(page.locator(".session-list .session-item")).toHaveCount(2);
+  assert.deepEqual(state.transcriptRequests, [chatSession.id, session.id]);
+  assert.equal(state.sessionReads - before, 1);
+});
+test("voice navigation preserves the current chat and list when the target is missing", async context => {
+  const { page } = await open(context);
+  await expect(page.locator(".chat-header h2")).toHaveText("Workspace chat");
+  state.sessions = [];
+  const response = page.waitForResponse("**/api/sessions");
+  await page.getByRole("button", { name: "Open full conversation", exact: true }).click();
+  await (await response).finished();
+  await expect(page.locator(".voice-drawer")).toHaveCount(0);
+  await expect(page.locator(".chat-header h2")).toHaveText("Workspace chat");
+  await expect(page.locator(".session-list .session-item")).toHaveCount(1);
+  assert.deepEqual(state.transcriptRequests, [chatSession.id]);
+});
+test("voice navigation reports a list failure and allows retry", async context => {
+  const { page } = await open(context);
+  const jump = page.getByRole("button", { name: "Open full conversation", exact: true });
+  state.failSessions = true;
+  await jump.click();
+  await expect(page.getByRole("alert")).toContainText("Sessions unavailable");
+  await expect(page.locator(".chat-header h2")).toHaveText("Workspace chat");
+  state.failSessions = false;
+  await page.locator(".voice-entry").click();
+  await jump.click();
+  await expect(page.locator(".chat-header h2")).toHaveText("System voice session");
 });
 test("voice drawer uses shared heading slots, status and primary recording commands", async context => {
   const { page } = await open(context, { motion: "reduce" });
@@ -446,7 +488,9 @@ test("empty, disabled, connection failure and approval remain actionable", async
   await expect(page.locator(".voice-approval")).toBeVisible();
   state.failHistory = true; await closeDrawer(page); await page.locator(".voice-entry").click(); await expect(page.locator(".voice-inline-error")).toBeVisible();
   state.failHistory = false; await page.locator(".voice-inline-error button").click(); await expect(page.locator(".voice-inline-error")).toHaveCount(0);
+  const before = state.sessionReads;
   await page.locator(".voice-approval").click(); await expect(page.locator(".voice-drawer")).toHaveCount(0);
   await expect(page.locator(".chat-header")).toContainText("System voice session");
   await expect(page.locator(".transcript")).toHaveAttribute("aria-busy", "false");
+  assert.equal(state.sessionReads - before, 1);
 });
