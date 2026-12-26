@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { dayRange, historyPage, playbackRange, segmentPlaybackAt, segmentPosition } from "./history.js";
+import { createHistoryTimeFormatter, dayRange, historyPage, playbackRange, segmentPlaybackAt, segmentPosition } from "./history.js";
 
 describe("NVR history", () => {
+  it.each(["en", "zh-CN"])("keeps local times, seconds and invalid dates unchanged in %s", locale => {
+    const time = createHistoryTimeFormatter(locale);
+    for (const value of ["2026-03-08T06:59:59Z", "2026-03-08T07:00:00Z", "2026-11-01T01:30:17-04:00",
+      "2026-11-01T01:30:17-05:00", "2026-11-15T00:00:00", "invalid"]) {
+      expect(time(value)).toBe(new Date(value).toLocaleTimeString(locale, {
+        hour: "2-digit", minute: "2-digit", second: "2-digit"
+      }));
+    }
+  });
+
   it("paginates returned records without claiming a server total", () => {
     const items = Array.from({ length: 101 }, (_, index) => index);
     expect(historyPage(items, 2)).toEqual({ items: items.slice(50, 100), page: 2, pages: 3, total: 101 });

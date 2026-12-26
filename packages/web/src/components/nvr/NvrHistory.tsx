@@ -7,7 +7,7 @@ import { CustomSelect } from "../common/CustomSelect.js";
 import { DatePicker } from "../common/DatePicker.js";
 import { PanelContentSkeleton } from "../workspace/ManagementSkeleton.js";
 import { eventText, statusState, statusText } from "./labels.js";
-import { historyPage, localDate, playable, segmentPlaybackAt, segmentPosition, type PlaybackSelection } from "./history.js";
+import { createHistoryTimeFormatter, historyPage, localDate, playable, segmentPlaybackAt, segmentPosition, type PlaybackSelection } from "./history.js";
 import { useNvrHistory } from "./useNvrHistory.js";
 import { NvrVideo } from "./NvrVideo.js";
 
@@ -40,7 +40,7 @@ function NvrPlayback({ deviceId, date, name, playback, refreshToken, onPlay: sel
   const { items: segments, loading, loaded, error, retry } = useNvrHistory<NvrSegment>("segments", deviceId, date, refreshToken);
   const [page, setPage] = useState(1);
   const current = historyPage(segments, page);
-  const time = (value: string) => new Date(value).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const time = createHistoryTimeFormatter(i18n.language);
   const selected = (segment: NvrSegment) => Boolean(playback && segment.deviceId === playback.deviceId && Date.parse(segment.startedAt) <= Date.parse(playback.at) && Date.parse(segment.endedAt) > Date.parse(playback.at));
   const onPlay = (cameraId: string, startedAt: string) => selectPlayback(cameraId, segmentPlaybackAt({ startedAt }, date));
   return <>
@@ -71,12 +71,13 @@ function NvrEvents({ deviceId, date, name, refreshToken, onPlay }: {
   const { t, i18n } = useTranslation();
   const { items, loading, loaded, error, retry } = useNvrHistory<NvrEvent>("events", deviceId, date, refreshToken);
   const [page, setPage] = useState(1);
+  const time = createHistoryTimeFormatter(i18n.language);
   const current = historyPage([...items].sort((left, right) => Date.parse(right.occurredAt) - Date.parse(left.occurredAt)), page);
   return <section aria-label={t("nvr.events")} aria-busy={loading}>
     <div className="nvr-history-heading"><Radio size={17} aria-hidden="true" /><h3>{t("nvr.events")}</h3><span className="metadata">{date}</span></div>
     {error ? <Notice tone="danger" role="alert" actions={<Button variant="secondary" disabled={loading} onClick={retry}>{t("nvr.retry")}</Button>}>{error}</Notice> : null}
     {loading && !loaded && !error ? <PanelContentSkeleton /> : null}
     {loaded && !error && !items.length ? <EmptyState icon={<Radio />} title={t("nvr.noEvents")} /> : null}
-    {items.length ? <><div className="nvr-table-wrap" role="region" aria-label={t("nvr.events")} tabIndex={0}><table className="nvr-table nvr-events" aria-label={t("nvr.events")}><thead><tr><th scope="col">{t("nvr.history.time")}</th><th scope="col">{t("nvr.camera")}</th><th scope="col">{t("nvr.history.eventType")}</th><th scope="col">{t("nvr.history.status")}</th><th scope="col">{t("nvr.history.actions")}</th></tr></thead><tbody>{current.items.map(event => <tr key={event.id} data-gap={event.gap}><td className="nvr-time"><time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time></td><td className="nvr-event-camera">{name(event.deviceId)}</td><td><span className="nvr-event-type">{event.gap ? <AlertTriangle size={15} aria-hidden="true" /> : <Radio size={15} aria-hidden="true" />}{eventText(t, event.category)}</span></td><td><StatusBadge state={event.gap ? "warning" : event.state === true ? "ready" : "neutral"}>{event.gap ? t("nvr.gap") : t(event.state === null ? "nvr.unknown" : event.state ? "nvr.on" : "nvr.off")}</StatusBadge></td><td>{!event.gap ? <Button variant="secondary" iconOnly aria-label={`${t("nvr.openPlayback")} · ${name(event.deviceId)}`} data-tooltip={t("nvr.openPlayback")} onClick={() => onPlay(event.deviceId, event.occurredAt)}><Play size={16} aria-hidden="true" /></Button> : <span className="metadata">—</span>}</td></tr>)}</tbody></table></div><NvrHistoryFooter count={current.total} page={current.page} pages={current.pages} limit={1000} onPage={setPage} /></> : null}
+    {items.length ? <><div className="nvr-table-wrap" role="region" aria-label={t("nvr.events")} tabIndex={0}><table className="nvr-table nvr-events" aria-label={t("nvr.events")}><thead><tr><th scope="col">{t("nvr.history.time")}</th><th scope="col">{t("nvr.camera")}</th><th scope="col">{t("nvr.history.eventType")}</th><th scope="col">{t("nvr.history.status")}</th><th scope="col">{t("nvr.history.actions")}</th></tr></thead><tbody>{current.items.map(event => <tr key={event.id} data-gap={event.gap}><td className="nvr-time"><time dateTime={event.occurredAt}>{time(event.occurredAt)}</time></td><td className="nvr-event-camera">{name(event.deviceId)}</td><td><span className="nvr-event-type">{event.gap ? <AlertTriangle size={15} aria-hidden="true" /> : <Radio size={15} aria-hidden="true" />}{eventText(t, event.category)}</span></td><td><StatusBadge state={event.gap ? "warning" : event.state === true ? "ready" : "neutral"}>{event.gap ? t("nvr.gap") : t(event.state === null ? "nvr.unknown" : event.state ? "nvr.on" : "nvr.off")}</StatusBadge></td><td>{!event.gap ? <Button variant="secondary" iconOnly aria-label={`${t("nvr.openPlayback")} · ${name(event.deviceId)}`} data-tooltip={t("nvr.openPlayback")} onClick={() => onPlay(event.deviceId, event.occurredAt)}><Play size={16} aria-hidden="true" /></Button> : <span className="metadata">—</span>}</td></tr>)}</tbody></table></div><NvrHistoryFooter count={current.total} page={current.page} pages={current.pages} limit={1000} onPage={setPage} /></> : null}
   </section>;
 }

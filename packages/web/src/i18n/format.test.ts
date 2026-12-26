@@ -7,6 +7,16 @@ describe("locale-aware formatting", () => {
     expect(formatBytes(1536, "zh-CN")).toBe("1.5 KB");
   });
 
+  it("keeps byte precision separate from scaled units when switching locales", () => {
+    for (const locale of ["en", "zh-CN", "en"] as const) {
+      expect(formatBytes(1023, locale)).toBe("1,023 B");
+      expect(formatBytes(1024, locale)).toBe("1.0 KB");
+      expect(formatBytes(0, locale)).toBe("0 B");
+      expect(formatBytes(-1.5 * 1024 ** 2, locale)).toBe("-1.5 MB");
+      expect(formatBytes(1024 ** 6, locale)).toBe("1,024.0 PB");
+    }
+  });
+
   it("formats dates and times with the resolved app locale", () => {
     const value = "2026-08-21T08:30:00.000Z";
 

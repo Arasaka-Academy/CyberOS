@@ -134,6 +134,22 @@ describe("sortEntriesByModifiedAt", () => {
 });
 
 describe("sortEntries", () => {
+  it("orders numeric names naturally and breaks equivalent names by raw name then path in both directions", () => {
+    const files = ["a10", "b/a2", "a/a2", "A2", "a02"].map((path) => ({
+      ...entries[0]!, path, name: path.split("/").at(-1)!
+    }));
+    const ties = ["A2", "a02", "a/a2", "b/a2"];
+    expect(sortEntries(files).map(file => file.path)).toEqual([...ties, "a10"]);
+    expect(sortEntries(files, { key: "name", direction: "desc" }).map(file => file.path)).toEqual(["a10", ...ties]);
+  });
+
+  it("breaks ties between equivalent Unicode spellings by raw name", () => {
+    const files = ["á2", "a\u03012"].map(name => ({ ...entries[0]!, name, path: name }));
+    for (const direction of ["asc", "desc"] as const) {
+      expect(sortEntries(files, { key: "name", direction }).map(file => file.name)).toEqual(["a\u03012", "á2"]);
+    }
+  });
+
   it("sorts alphabetically by default", () => {
     expect(sortEntries(alphabeticalEntries).map((entry) => entry.path)).toEqual([
       "alpha.txt",

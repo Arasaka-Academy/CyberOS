@@ -10,7 +10,7 @@ export function formatBytes(value: number, locale: SupportedLocale): string {
     unitIndex += 1;
   }
 
-  return `${formatNumber(size, locale, unitIndex === 0 ? 0 : 1)} ${units[unitIndex] ?? "PB"}`;
+  return `${formatByteNumber(size, locale, unitIndex === 0 ? 0 : 1)} ${units[unitIndex] ?? "PB"}`;
 }
 
 export function formatDate(value: string, locale: SupportedLocale): string {
@@ -56,11 +56,20 @@ export function formatRelativeTime(value: string, locale: SupportedLocale, now =
   );
 }
 
-function formatNumber(value: number, locale: SupportedLocale, fractionDigits: number): string {
-  return formatLocaleNumber(value, locale, {
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits
-  });
+const byteFormatters = new Map<string, Intl.NumberFormat>();
+const localeNumberFormatters = new Map<string, Intl.NumberFormat>();
+
+function formatByteNumber(value: number, locale: SupportedLocale, fractionDigits: 0 | 1): string {
+  const key = `${locale}:${fractionDigits}`;
+  let formatter = byteFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits
+    });
+    byteFormatters.set(key, formatter);
+  }
+  return formatter.format(value);
 }
 
 export function formatLocaleNumber(
@@ -68,7 +77,15 @@ export function formatLocaleNumber(
   locale: SupportedLocale,
   options?: Intl.NumberFormatOptions
 ): string {
-  return new Intl.NumberFormat(locale, {
-    ...options
-  }).format(value);
+  const normalizedOptions = options ? Object.entries(options).sort(([left], [right]) => left.localeCompare(right)) : [];
+  const key = `${locale}:${JSON.stringify(normalizedOptions.map(([name, option]) => [
+    name,
+    option === null ? "null" : `${typeof option}:${String(option)}`
+  ]))}`;
+  let formatter = localeNumberFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, Object.fromEntries(normalizedOptions));
+    localeNumberFormatters.set(key, formatter);
+  }
+  return formatter.format(value);
 }

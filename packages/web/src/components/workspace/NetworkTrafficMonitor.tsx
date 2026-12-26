@@ -42,6 +42,10 @@ export function NetworkTrafficMonitor({
     [interfaces]
   );
   const interfaceKey = selectableInterfaces.map((networkInterface) => networkInterface.id).join("\u0000");
+  const timeFormatter = useMemo(
+    () => new Intl.DateTimeFormat(locale, { minute: "2-digit", second: "2-digit" }),
+    [locale]
+  );
 
   useEffect(() => {
     if (selectedInterfaceId !== "all" && !selectableInterfaces.some((networkInterface) => networkInterface.id === selectedInterfaceId)) {
@@ -103,7 +107,7 @@ export function NetworkTrafficMonitor({
   const current = history.at(-1) ?? null;
   const chartData = history.map((point) => ({
     ...point,
-    label: new Intl.DateTimeFormat(locale, { minute: "2-digit", second: "2-digit" }).format(point.timestamp)
+    label: timeFormatter.format(point.timestamp)
   }));
 
   return (

@@ -42,12 +42,10 @@ function compareEntriesByKey(left: FileEntry, right: FileEntry, key: FileSortKey
   return compareStrings(left.modifiedAt, right.modifiedAt);
 }
 
-function compareNames(left: string, right: string): number {
-  return left.localeCompare(right, undefined, {
-    sensitivity: "base",
-    numeric: true
-  });
-}
+const compareNames = new Intl.Collator(undefined, {
+  sensitivity: "base",
+  numeric: true
+}).compare;
 
 function getSortableSizeBytes(entry: FileEntry): number {
   return entry.kind === "directory" ? 0 : entry.sizeBytes;

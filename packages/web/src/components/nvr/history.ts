@@ -1,5 +1,13 @@
 import type { NvrSegment } from "@cyberos/shared";
 
+export function createHistoryTimeFormatter(locale: string) {
+  const formatter = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return (value: string) => {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? date.toString() : formatter.format(date);
+  };
+}
+
 export function localDate(value = new Date()): string {
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
 }
