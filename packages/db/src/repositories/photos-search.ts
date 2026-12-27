@@ -11,12 +11,6 @@ export interface PhotosSearchMatch {
   score: number;
 }
 
-interface RawStatement {
-  raw(): { all(...params: unknown[]): unknown };
-}
-
-const corpusSemanticStatements = new WeakMap<object, RawStatement>();
-
 /** Exact search. Only IDs/scores enter JavaScript; native SQLite streams the vector BLOBs. */
 export function rankPhotosSearchMatches(db: CyberOsDatabase, input: {
   libraryUpdatedAt: string;
@@ -151,16 +145,10 @@ function corpusSemantic(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligibl
     entries.push(row.id); byCache.set(cacheId, entries);
   }
   const ids = all ? corpus.vectorIds : JSON.stringify([...byCache.keys()].sort((a, b) => a - b));
-  const sql = `WITH distances AS MATERIALIZED (
+  const distances = db.prepare(`WITH distances AS MATERIALIZED (
     SELECT rowid AS cacheId,1-vec_distance_cosine(vector,?) AS similarity
     FROM photos_embedding_cache WHERE rowid IN (SELECT value FROM json_each(?))
-  ) SELECT cacheId,similarity FROM distances WHERE similarity>=? ORDER BY similarity DESC`;
-  let statement = all ? corpusSemanticStatements.get(db) : undefined;
-  if (!statement) {
-    statement = db.prepare(sql) as unknown as RawStatement;
-    if (all) corpusSemanticStatements.set(db, statement);
-  }
-  const distances = statement.raw().all(vector, ids, threshold) as [number, number][];
+  ) SELECT cacheId,similarity FROM distances WHERE similarity>=? ORDER BY similarity DESC`).raw().all(vector, ids, threshold) as [number, number][];
   const matches: PhotosSearchMatch[] = [];
   // Native sorting avoids a second object graph and comparator calls in V8.
   // Equal similarities still use asset IDs, including shared-content bindings.
