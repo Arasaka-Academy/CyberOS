@@ -10,7 +10,12 @@ import type {
   MonitoringTransform
 } from "@cyberos/shared";
 import { getMetricDefinition } from "./catalog.js";
-import { filterSeriesWithDataInRange, listMetricSeries, parseLabels } from "./database.js";
+import {
+  filterSeriesWithDataInRange,
+  listMetricSeries,
+  listMetricSeriesByExactSelectors,
+  parseLabels
+} from "./database.js";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -48,9 +53,12 @@ export function queryMetrics(
 ): MonitoringQueryResponse {
   const normalized = validateMonitoringQuery(request);
   const rangeMs = normalized.endMs - normalized.startMs;
+  const series = normalized.selectors.every(selector => isCompleteLabelSelector(selector))
+    ? listMetricSeriesByExactSelectors(db, normalized.selectors)
+    : listMetricSeries(db, [...new Set(normalized.selectors.map(selector => selector.metric))]);
   const descriptors = filterSeriesWithDataInRange(
     db,
-    listMetricSeries(db),
+    series,
     normalized.startMs,
     normalized.endMs
   );
@@ -156,6 +164,12 @@ export function queryMetrics(
     end: new Date(normalized.endMs).toISOString(),
     series: output
   };
+}
+
+function isCompleteLabelSelector(selector: { metric: string; labels: Record<string, string> }): boolean {
+  const definition = getMetricDefinition(selector.metric)!;
+  return definition.labelKeys.length === Object.keys(selector.labels).length
+    && definition.labelKeys.every(key => Object.hasOwn(selector.labels, key));
 }
 
 function rawSampleIntervalMs(metric: string, config: MonitoringConfig): number {

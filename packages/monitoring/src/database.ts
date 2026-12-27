@@ -23,7 +23,13 @@ export function openMetricsReader(databasePath: string): Database.Database {
   }
 }
 
-export function listMetricSeries(db: Database.Database): MonitoringSeriesDescriptor[] {
+export function listMetricSeries(
+  db: Database.Database,
+  metricNames?: readonly string[]
+): MonitoringSeriesDescriptor[] {
+  const metricFilter = metricNames && metricNames.length > 0
+    ? `WHERE series.metric_name IN (${metricNames.map(() => "?").join(", ")})`
+    : "";
   return (db.prepare(`
     SELECT
       series.id,
@@ -35,8 +41,43 @@ export function listMetricSeries(db: Database.Database): MonitoringSeriesDescrip
         COALESCE((SELECT MAX(last_timestamp_ms) FROM metric_rollups_1h WHERE series_id = series.id), 0)
       ) AS last_sample_ms
     FROM metric_series series
+    ${metricFilter}
     ORDER BY series.metric_name, series.labels_key
-  `).all() as Array<{
+  `).all(...(metricNames ?? [])) as Array<{
+    id: number;
+    metric_name: string;
+    labels_json: string;
+    last_sample_ms: number;
+  }>).map((row) => ({
+    id: row.id,
+    metric: row.metric_name,
+    labels: parseLabels(row.labels_json),
+    active: false,
+    lastSampleAt: row.last_sample_ms > 0 ? new Date(row.last_sample_ms).toISOString() : null
+  }));
+}
+
+export function listMetricSeriesByExactSelectors(
+  db: Database.Database,
+  selectors: readonly { metric: string; labels: Record<string, string> }[]
+): MonitoringSeriesDescriptor[] {
+  if (selectors.length === 0) return [];
+  const clauses = selectors.map(() => "(series.metric_name = ? AND series.labels_key = ?)").join(" OR ");
+  const params = selectors.flatMap(({ metric, labels }) => [metric, labelsKey(labels)]);
+  return (db.prepare(`
+    SELECT
+      series.id,
+      series.metric_name,
+      series.labels_json,
+      MAX(
+        COALESCE((SELECT MAX(timestamp_ms) FROM metric_samples_raw WHERE series_id = series.id), 0),
+        COALESCE((SELECT MAX(last_timestamp_ms) FROM metric_rollups_1m WHERE series_id = series.id), 0),
+        COALESCE((SELECT MAX(last_timestamp_ms) FROM metric_rollups_1h WHERE series_id = series.id), 0)
+      ) AS last_sample_ms
+    FROM metric_series series
+    WHERE ${clauses}
+    ORDER BY series.metric_name, series.labels_key
+  `).all(...params) as Array<{
     id: number;
     metric_name: string;
     labels_json: string;
@@ -126,6 +167,12 @@ export function parseLabels(value: string): Record<string, string> {
   return Object.fromEntries(
     Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string")
   );
+}
+
+export function labelsKey(labels: Record<string, string>): string {
+  return JSON.stringify(Object.fromEntries(
+    Object.entries(labels).sort(([left], [right]) => left.localeCompare(right))
+  ));
 }
 
 function toIso(value: number | null): string | null {
