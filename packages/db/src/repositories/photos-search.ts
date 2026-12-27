@@ -29,8 +29,7 @@ export function rankPhotosSearchMatches(db: CyberOsDatabase, input: {
     ? [...input.corpus.rows.values()]
     : db.prepare(`${query.cte} SELECT id,sort_value AS sortValue FROM matches WHERE ${query.postWhere}`)
       .all(...query.params, ...query.postParams) as Omit<PhotosSearchMatch, "score">[]) : undefined;
-  const lexical = input.corpus && eligible ? corpusLexical(db, input.corpus, eligible, text, normalizedText,
-    !Object.keys(filters).length && relevance) : db.prepare(`${query.cte}, fts_hits AS MATERIALIZED (
+  const lexical = input.corpus && eligible ? corpusLexical(db, input.corpus, eligible, text, normalizedText) : db.prepare(`${query.cte}, fts_hits AS MATERIALIZED (
       SELECT asset_id,bm25(photos_metadata_fts) AS rank FROM photos_metadata_fts WHERE photos_metadata_fts MATCH ?
     )
     SELECT q.id,q.sort_value AS sortValue FROM matches q LEFT JOIN fts_hits f ON f.asset_id=q.id
@@ -118,9 +117,9 @@ export function loadPhotosSearchFacets(db: CyberOsDatabase, ids: readonly string
   return result;
 }
 
-function corpusLexical(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligible: Omit<PhotosSearchMatch, "score">[], text: string, normalized: string, cacheable: boolean): Omit<PhotosSearchMatch, "score">[] {
+function corpusLexical(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligible: Omit<PhotosSearchMatch, "score">[], text: string, normalized: string): Omit<PhotosSearchMatch, "score">[] {
   const cacheKey = `${text}\u0000${normalized}`;
-  const cached = cacheable ? corpus.lexicalResults.get(cacheKey) : undefined;
+  const cached = corpus.lexicalResults.get(cacheKey);
   if (cached) return cached;
   const fts = new Map((db.prepare(`SELECT asset_id AS id,bm25(photos_metadata_fts) AS rank
     FROM photos_metadata_fts WHERE photos_metadata_fts MATCH ?`).all(photosFtsQuery(text)) as { id: string; rank: number }[]).map(({ id, rank }) => [id, rank]));
@@ -129,7 +128,7 @@ function corpusLexical(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligible
     const exact = corpus.rows.get(row.id)!.name === normalized || corpus.keywords.get(row.id)?.some((keyword) => keyword.normalized === normalized);
     return { id: row.id, sortValue: row.sortValue, exact: exact ? 0 : 1, rank: fts.get(row.id) ?? 0 };
   }).sort((a, b) => a.exact - b.exact || a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  if (cacheable && matches.length <= 10_000) {
+  if (matches.length <= 10_000) {
     if (corpus.lexicalResults.size >= 64) corpus.lexicalResults.delete(corpus.lexicalResults.keys().next().value!);
     corpus.lexicalResults.set(cacheKey, matches.map(({ id, sortValue }) => ({ id, sortValue })));
   }
