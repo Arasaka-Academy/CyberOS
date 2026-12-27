@@ -27,6 +27,7 @@ export interface PhotosSearchCorpus {
   metadataIndex: PhotosMetadataIndexStatus;
   searchCounts: { indexed: number; total: number };
   lexicalResults: Map<string, { id: string; sortValue: string | number | null }[]>;
+  semanticResult?: { key: string; matches: { id: string; sortValue: string | number | null; score: number }[] };
   allFacets?: PhotosQueryFacets;
 }
 
