@@ -204,6 +204,7 @@ describe("native packaging artifacts", () => {
     const tvTarget = await readPackagingFile("systemd", "cyberos-tv.target");
     expect(tvTarget).toContain("Requires=cyberos-tv-prepare.service cyberos-tv-weston.service cyberos-tv-chromium.service cyberos-vod-player.service");
     expect(tvTarget).toContain("Conflicts=display-manager.service");
+    expect(tvTarget).toContain("After=display-manager.service");
     const tvPrepare = await readPackagingFile("systemd", "cyberos-tv-prepare.service");
     expect(tvPrepare).toContain("PartOf=cyberos-tv.target");
     expect(tvPrepare).toContain("RuntimeDirectoryMode=0700");

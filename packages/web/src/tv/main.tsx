@@ -9,9 +9,11 @@ import "pinyin-ime/pinyin-ime.css";
 import { initI18n } from "../i18n/index.js";
 import { TvApp } from "./TvApp.js";
 import { TooltipLayer } from "../components/common/TooltipLayer.js";
+import { mountTvViewportScale } from "./tv-viewport.js";
 import "./tv.css";
 
 mountAppearance();
+mountTvViewportScale();
 
 void initI18n().then(() => {
   createRoot(document.getElementById("root")!).render(

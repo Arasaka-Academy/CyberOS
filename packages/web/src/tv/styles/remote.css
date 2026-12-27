@@ -1,19 +1,10 @@
 @media (max-width: 1439px), (max-height: 849px) {
-  :root { --tv-scale: .75; }
   .tv-sidebar { gap: 8px; }
   .tv-sidebar .tv-navigation button, .tv-sidebar .tv-sidebar-tools button { min-height: 60px; }
   .tv-search { gap: var(--tv-space); padding: var(--tv-space); }
   .tv-search-entry { gap: 10px; }
   .tv-ime { min-height: 104px; }
   .tv-search-input { min-height: 56px; }
-}
-
-@media (min-width: 2560px) and (min-height: 1400px) {
-  :root { --tv-scale: 1.25; }
-}
-
-@media (min-width: 3200px) and (min-height: 1800px) {
-  :root { --tv-scale: 2; }
 }
 
 @media (max-width: 1100px) {
