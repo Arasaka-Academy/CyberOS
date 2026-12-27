@@ -179,7 +179,7 @@ function corpusSemantic(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligibl
     index = end;
   }
   if (all) {
-    if (corpus.semanticResults.size >= 5) corpus.semanticResults.delete(corpus.semanticResults.keys().next().value!);
+    if (corpus.semanticResults.size >= 10) corpus.semanticResults.delete(corpus.semanticResults.keys().next().value!);
     corpus.semanticResults.set(cacheKey, matches.map(({ id }) => id));
   }
   return matches;
