@@ -137,7 +137,14 @@ function corpusLexical(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligible
 
 function corpusSemantic(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligible: Omit<PhotosSearchMatch, "score">[], vector: Buffer, threshold: number, all: boolean): PhotosSearchMatch[] {
   const cacheKey = `${threshold}\u0000${vector.toString("base64")}`;
-  if (all && corpus.semanticResult?.key === cacheKey) return corpus.semanticResult.matches.map((match) => ({ ...match }));
+  if (all) {
+    const cachedIds = corpus.semanticResults.get(cacheKey);
+    if (cachedIds) {
+      corpus.semanticResults.delete(cacheKey);
+      corpus.semanticResults.set(cacheKey, cachedIds);
+      return cachedIds.map((id) => ({ id, sortValue: null, score: 0 }));
+    }
+  }
   const selected = all ? undefined : new Map(eligible.map((row) => [row.id, row]));
   const byCache = all ? corpus.assetsByCache : new Map<number, string[]>();
   if (!all) for (const row of eligible) {
@@ -171,6 +178,9 @@ function corpusSemantic(db: CyberOsDatabase, corpus: PhotosSearchCorpus, eligibl
     }
     index = end;
   }
-  if (all) corpus.semanticResult = { key: cacheKey, matches: matches.map((match) => ({ ...match })) };
+  if (all) {
+    if (corpus.semanticResults.size >= 5) corpus.semanticResults.delete(corpus.semanticResults.keys().next().value!);
+    corpus.semanticResults.set(cacheKey, matches.map(({ id }) => id));
+  }
   return matches;
 }
