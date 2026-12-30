@@ -56,6 +56,7 @@ pub struct ExistingFile {
     pub id: String,
     pub identity: Option<FileIdentity>,
     pub has_content: bool,
+    pub extraction_status: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -304,9 +305,13 @@ impl Db {
             let cutoff = ago_iso(interval);
             let mut statement = connection.prepare(
                 "SELECT storage_pool_id FROM index_storage_pool_state \
-                 WHERE reconcile_requested = 1 OR last_reconcile_at IS NULL OR last_reconcile_at <= ?"
+                 WHERE (reconcile_requested = 1 OR last_reconcile_at IS NULL OR last_reconcile_at <= ?) \
+                 AND NOT EXISTS (SELECT 1 FROM index_queue q \
+                   WHERE q.storage_pool_id = index_storage_pool_state.storage_pool_id AND q.path = '.' \
+                     AND (q.status IN ('queued', 'running', 'retrying') \
+                          OR (q.status = 'failed' AND (q.finished_at IS NULL OR q.finished_at > ?))))"
             ).map_err(IndexerError::database)?;
-            let storage_pools = statement.query_map([cutoff], |row| row.get::<_, String>(0))
+            let storage_pools = statement.query_map(params![cutoff, cutoff], |row| row.get::<_, String>(0))
                 .map_err(IndexerError::database)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(IndexerError::database)?;
@@ -351,12 +356,27 @@ impl Db {
                  WHERE status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)",
                 params![now, now],
             ).map_err(IndexerError::database)?;
-            let id: Option<String> = transaction.query_row(
-                "SELECT id FROM index_queue WHERE status = 'queued' OR (status = 'retrying' AND next_retry_at <= ?) \
-                 ORDER BY priority DESC, COALESCE(next_retry_at, created_at), created_at LIMIT 1",
-                [&now],
-                |row| row.get(0),
-            ).optional().map_err(IndexerError::database)?;
+            if storage_pools.is_empty() {
+                transaction.commit().map_err(IndexerError::database)?;
+                return Ok(None);
+            }
+            let placeholders = std::iter::repeat_n("?", storage_pools.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT id FROM index_queue WHERE storage_pool_id IN ({placeholders}) \
+                 AND (status = 'queued' OR (status = 'retrying' AND next_retry_at <= ?)) \
+                 ORDER BY priority DESC, COALESCE(next_retry_at, created_at), created_at LIMIT 1"
+            );
+            let mut values: Vec<&dyn rusqlite::ToSql> = storage_pools
+                .iter()
+                .map(|pool| &pool.id as &dyn rusqlite::ToSql)
+                .collect();
+            values.push(&now);
+            let id: Option<String> = transaction
+                .query_row(&sql, params_from_iter(values), |row| row.get(0))
+                .optional()
+                .map_err(IndexerError::database)?;
             let Some(id) = id else {
                 transaction.commit().map_err(IndexerError::database)?;
                 return Ok(None);
@@ -492,7 +512,7 @@ impl Db {
         self.call(move |connection| {
             connection.query_row(
                 "SELECT f.id, f.source_device, f.source_inode, f.source_size_bytes, f.source_mtime_ns, f.source_ctime_ns, \
-                   EXISTS(SELECT 1 FROM indexed_content_fts c WHERE c.file_id = f.id) \
+                   EXISTS(SELECT 1 FROM indexed_content_fts c WHERE c.file_id = f.id), f.extraction_status \
                  FROM indexed_files f WHERE f.storage_pool_id = ? AND f.path = ?",
                 params![values.0, values.1],
                 |row| {
@@ -513,6 +533,7 @@ impl Db {
                         })
                         }).transpose()?,
                         has_content: row.get::<_, i64>(6)? != 0,
+                        extraction_status: row.get(7)?,
                     })
                 },
             ).optional().map_err(IndexerError::database)
@@ -535,11 +556,18 @@ impl Db {
             // Acquire the writer lock before establishing a read snapshot;
             // WAL read-to-write upgrades can bypass busy_timeout.
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(IndexerError::database)?;
-            let id = transaction.query_row(
-                "SELECT id FROM indexed_files WHERE storage_pool_id = ? AND path = ?",
-                params![values.0, values.1],
-                |row| row.get::<_, String>(0),
-            ).optional().map_err(IndexerError::database)?.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let existing_id = transaction
+                .query_row(
+                    "SELECT id FROM indexed_files WHERE storage_pool_id = ? AND path = ?",
+                    params![values.0, values.1],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(IndexerError::database)?;
+            let had_existing_id = existing_id.is_some();
+            let id = existing_id
+                .clone()
+                .unwrap_or_else(|| Uuid::new_v4().to_string());
             let now = now_iso();
             transaction.execute(
                 "INSERT INTO indexed_files (
@@ -563,8 +591,14 @@ impl Db {
                     extracted.source.map(|source| source.as_str()), extracted.status,
                 ],
             ).map_err(IndexerError::database)?;
-            transaction.execute("DELETE FROM indexed_content_fts WHERE file_id = ?", [&id])
-                .map_err(IndexerError::database)?;
+            // A newly generated id cannot have an FTS row. Avoid a full FTS
+            // scan on the common insert path while retaining replacement
+            // semantics for an existing indexed file.
+            if had_existing_id {
+                transaction
+                    .execute("DELETE FROM indexed_content_fts WHERE file_id = ?", [&id])
+                    .map_err(IndexerError::database)?;
+            }
             transaction.execute(
                 "INSERT INTO indexed_content_fts (file_id, storage_pool_id, path, name, body, terms) VALUES (?, ?, ?, ?, ?, ?)",
                 params![id, values.0, values.1, values.2, extracted.body, extracted.terms],
@@ -595,6 +629,10 @@ impl Db {
                 let has_content: bool = connection.query_row(
                     "SELECT EXISTS(SELECT 1 FROM indexed_content_fts WHERE file_id = ?)",
                     [&id], |row| row.get(0),
+                ).map_err(IndexerError::database)?;
+                connection.execute(
+                    "DELETE FROM indexed_content_fts WHERE file_id = ?",
+                    [&id],
                 ).map_err(IndexerError::database)?;
                 connection.execute(
                     "UPDATE indexed_files SET name = ?, size_bytes = ?, mtime_ms = ?, source_device = ?, source_inode = ?,
@@ -847,12 +885,26 @@ impl Db {
                  WHERE status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)",
                 params![now, now],
             ).map_err(IndexerError::database)?;
-            let id: Option<String> = transaction.query_row(
+            if storage_pools.is_empty() {
+                transaction.commit().map_err(IndexerError::database)?;
+                return Ok(None);
+            }
+            let placeholders = std::iter::repeat_n("?", storage_pools.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
                 "SELECT r.id FROM media_scan_runs r JOIN media_sources s ON s.id = r.source_id \
-                 WHERE r.status = 'queued' AND s.enabled = 1 ORDER BY r.created_at, r.id LIMIT 1",
-                [],
-                |row| row.get(0),
-            ).optional().map_err(IndexerError::database)?;
+                 WHERE r.status = 'queued' AND s.enabled = 1 AND s.storage_pool_id IN ({placeholders}) \
+                 ORDER BY r.created_at, r.id LIMIT 1"
+            );
+            let values: Vec<&dyn rusqlite::ToSql> = storage_pools
+                .iter()
+                .map(|pool| &pool.id as &dyn rusqlite::ToSql)
+                .collect();
+            let id: Option<String> = transaction
+                .query_row(&sql, params_from_iter(values), |row| row.get(0))
+                .optional()
+                .map_err(IndexerError::database)?;
             let Some(id) = id else {
                 transaction.commit().map_err(IndexerError::database)?;
                 return Ok(None);
@@ -1350,14 +1402,27 @@ fn selected_ids(
 }
 
 fn delete_ids(transaction: &Transaction<'_>, ids: &[String]) -> DbResult<()> {
-    for id in ids {
-        transaction
-            .execute("DELETE FROM indexed_content_fts WHERE file_id = ?", [id])
-            .map_err(IndexerError::database)?;
-        transaction
-            .execute("DELETE FROM indexed_files WHERE id = ?", [id])
-            .map_err(IndexerError::database)?;
+    if ids.is_empty() {
+        return Ok(());
     }
+
+    // `file_id` is intentionally UNINDEXED in the FTS5 table. Deleting each
+    // row separately therefore rescans the FTS table for every file. JSON1
+    // supplies the selected IDs as one relation so the FTS table is scanned
+    // once per cleanup operation.
+    let ids_json = serde_json::to_string(ids).map_err(IndexerError::database)?;
+    transaction
+        .execute(
+            "DELETE FROM indexed_content_fts WHERE file_id IN (SELECT value FROM json_each(?))",
+            [&ids_json],
+        )
+        .map_err(IndexerError::database)?;
+    transaction
+        .execute(
+            "DELETE FROM indexed_files WHERE id IN (SELECT value FROM json_each(?))",
+            [&ids_json],
+        )
+        .map_err(IndexerError::database)?;
     Ok(())
 }
 

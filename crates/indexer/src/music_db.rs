@@ -101,7 +101,14 @@ impl Db {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(IndexerError::database)?;
             transaction.execute("DELETE FROM music_scan_entries WHERE scan_id IN (SELECT id FROM music_scan_runs WHERE status IN ('completed','failed','cancelled'))", []).map_err(IndexerError::database)?;
             transaction.execute("UPDATE music_scan_runs SET status='queued',worker_id=NULL,lease_expires_at=NULL WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at<=?)", [now()]).map_err(IndexerError::database)?;
-            let row = transaction.query_row("SELECT r.id,r.generation,s.id,s.storage_pool_id,s.path,r.full_scan FROM music_scan_runs r JOIN music_sources s ON s.id=r.source_id WHERE r.status='queued' AND s.enabled=1 AND s.removed=0 ORDER BY r.created_at,r.id LIMIT 1", [], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,bool>(5)?))).optional().map_err(IndexerError::database)?;
+            if pools.is_empty() {
+                transaction.commit().map_err(IndexerError::database)?;
+                return Ok(None);
+            }
+            let placeholders = std::iter::repeat_n("?", pools.len()).collect::<Vec<_>>().join(",");
+            let sql = format!("SELECT r.id,r.generation,s.id,s.storage_pool_id,s.path,r.full_scan FROM music_scan_runs r JOIN music_sources s ON s.id=r.source_id WHERE r.status='queued' AND s.enabled=1 AND s.removed=0 AND s.storage_pool_id IN ({placeholders}) ORDER BY r.created_at,r.id LIMIT 1");
+            let values: Vec<&dyn rusqlite::ToSql> = pools.iter().map(|pool| &pool.id as &dyn rusqlite::ToSql).collect();
+            let row = transaction.query_row(&sql, rusqlite::params_from_iter(values), |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,bool>(5)?))).optional().map_err(IndexerError::database)?;
             let Some((id,_previous_generation,source_id,pool_id,source_path,full_scan)) = row else { transaction.commit().map_err(IndexerError::database)?; return Ok(None); };
             let Some(pool) = pools.iter().find(|pool| pool.id==pool_id) else {
                 transaction.execute("UPDATE music_scan_runs SET status='failed',error='Storage pool is unavailable',finished_at=?,updated_at=? WHERE id=?", params![now(),now(),id]).map_err(IndexerError::database)?;

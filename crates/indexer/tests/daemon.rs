@@ -78,3 +78,30 @@ async fn completed_queue_generation_retains_a_distinct_traceable_run() {
     let retry_run_id = db.start_task_run(&task).await.unwrap();
     assert_ne!(retry_run_id, run_id);
 }
+
+#[tokio::test]
+async fn claim_skips_tasks_for_unavailable_storage_pools() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    let database = directory.path().join("cyberos.sqlite");
+    common::create_schema(&database, &root);
+    let db = Db::open(&database).unwrap();
+    db.enqueue("offline", "docs", true, "manual", 100)
+        .await
+        .unwrap();
+    assert!(
+        db.claim("worker-1", &[common::storage_pool(&root)])
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let reader = Connection::open(&database).unwrap();
+    assert_eq!(
+        reader
+            .query_row("SELECT status FROM index_queue", [], |row| row
+                .get::<_, String>(0))
+            .unwrap(),
+        "queued"
+    );
+}

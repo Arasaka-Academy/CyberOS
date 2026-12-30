@@ -371,6 +371,40 @@ async fn incomplete_traversal_and_lost_leases_cannot_clean_assets() {
 }
 
 #[tokio::test]
+async fn non_retryable_failed_entry_cannot_finish_scan_or_clean_old_assets() {
+    let (_temporary, db) = fixture().await;
+    let job = test_job();
+    db.initialize_scan(&job, "worker-1").await.unwrap();
+    let job_id = job.id.clone();
+    db.call(move |connection| {
+        let transaction = connection.transaction().unwrap();
+        let mut record = publish_record();
+        record.scan_generation = "old".into();
+        write_record(&transaction, &record).unwrap();
+        transaction
+            .execute(
+                "INSERT INTO photos_scan_entries(job_id,path,entry_type,status,error_retryable,children_processed,updated_at) VALUES(?,?,?,?,?,?,?)",
+                params![job_id, "Pictures/broken.jpg", "media", "failed", 0, 0, "2026"],
+            )
+            .unwrap();
+        transaction.commit().unwrap();
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(db.finish_job(&job, "worker-1").await.is_err());
+    db.call(|connection| {
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM photos_assets", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn cleanup_preserves_current_latest_and_last_successful_full_scan_summaries() {
     let (_temporary, db) = fixture().await;
     db.call(|connection| {

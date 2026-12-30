@@ -429,11 +429,12 @@ impl Downloader {
         task: &Task,
         settings: &DownloadSettings,
     ) -> Result<TaskOutcome, DownloadError> {
+        let mut task = task.clone();
         if self.shutdown.is_cancelled() {
             return Ok(TaskOutcome::Shutdown);
         }
         let target = Arc::new(StorageTarget::resolve(
-            task,
+            &task,
             &self.data_root,
             self.require_mount,
         )?);
@@ -445,17 +446,30 @@ impl Downloader {
             ));
         }
         let options = request_options(settings);
-        let mut probe = probe_source(task, settings, &options).await?;
+        let mut probe = probe_source(&task, settings, &options).await?;
         let _partial_lock = target.lock_partial()?;
+        // A partial file is laid out differently by segmented and single-stream
+        // transfers. Never interpret the aggregate progress from one mode as a
+        // contiguous prefix for the other mode after a restart.
+        if task.download_mode.as_deref().is_some_and(|mode| {
+            (mode == "segmented") != probe.segmented && (mode == "single" || mode == "segmented")
+        }) {
+            self.db.reset_transfer(&task.id, &self.worker_id).await?;
+            task = self.db.get_task(&task.id).await?.ok_or_else(|| {
+                DownloadError::new(ErrorCode::Database, "download task disappeared", true)
+            })?;
+            let partial = target.open_partial(true)?;
+            partial.sync_data().map_err(DownloadError::storage)?;
+        }
         let mut restarted_for_source_change = false;
         let (size, mode) = loop {
             enforce_size(probe.total, settings)?;
             let result = if probe.segmented {
-                self.download_segmented(task, settings, &options, &probe, &target)
+                self.download_segmented(&task, settings, &options, &probe, &target)
                     .await
                     .map(|size| (size, "segmented"))
             } else {
-                self.download_single(task, settings, &options, &probe, &target)
+                self.download_single(&task, settings, &options, &probe, &target)
                     .await
                     .map(|size| (size, "single"))
             };
@@ -465,14 +479,17 @@ impl Downloader {
                 {
                     restarted_for_source_change = true;
                     self.db.reset_transfer(&task.id, &self.worker_id).await?;
+                    task = self.db.get_task(&task.id).await?.ok_or_else(|| {
+                        DownloadError::new(ErrorCode::Database, "download task disappeared", true)
+                    })?;
                     let partial = target.open_partial(true)?;
                     partial.sync_data().map_err(DownloadError::storage)?;
-                    probe = probe_source(task, settings, &options).await?;
+                    probe = probe_source(&task, settings, &options).await?;
                 }
                 result => break result?,
             }
         };
-        if let Some(outcome) = self.control_outcome(task).await? {
+        if let Some(outcome) = self.control_outcome(&task).await? {
             return Ok(outcome);
         }
         if self.shutdown.is_cancelled() {
@@ -481,7 +498,7 @@ impl Downloader {
 
         let actual_sha256 = if let Some(expected) = &task.expected_sha256 {
             let Some(checksum) = self
-                .hash_file(task, target.open_partial_readonly()?)
+                .hash_file(&task, target.open_partial_readonly()?)
                 .await?
             else {
                 return Ok(TaskOutcome::Shutdown);
@@ -491,7 +508,7 @@ impl Downloader {
                 .set_actual_checksum(&task.id, &self.worker_id, &checksum)
                 .await?
             {
-                return self.interrupted_error(task).await;
+                return self.interrupted_error(&task).await;
             }
             if &checksum != expected {
                 return Err(DownloadError::new(
@@ -504,7 +521,7 @@ impl Downloader {
         } else {
             None
         };
-        if let Some(outcome) = self.control_outcome(task).await? {
+        if let Some(outcome) = self.control_outcome(&task).await? {
             return Ok(outcome);
         }
         if self.shutdown.is_cancelled() {
@@ -526,7 +543,7 @@ impl Downloader {
             ));
         }
         target.prepare_publish(&file, identity).await?;
-        if let Some(outcome) = self.control_outcome(task).await? {
+        if let Some(outcome) = self.control_outcome(&task).await? {
             return Ok(outcome);
         }
         if self.shutdown.is_cancelled() {
@@ -543,7 +560,7 @@ impl Downloader {
         };
         self.db.begin_publish(journal.clone()).await?;
         target.publish()?;
-        self.db.finalize_publish(&journal, task, mode).await?;
+        self.db.finalize_publish(&journal, &task, mode).await?;
         Ok(TaskOutcome::Complete)
     }
 
@@ -616,7 +633,10 @@ impl Downloader {
             )
             .and_then(|range| range.2)
         } else {
-            response_length
+            // The probe may have obtained the object size from Content-Range.
+            // A subsequent 200 response can be chunked and omit Content-Length,
+            // so retain the probed total and verify it at end of stream.
+            response_length.or(probe.total)
         };
         if start == 0
             && (probe
@@ -765,7 +785,10 @@ impl Downloader {
         let existing = partial.map_or(0, |identity| identity.size);
         let mut truncate = false;
         if !segments.is_empty()
-            && (partial.is_none() || existing != total || !segments_cover_total(&segments, total))
+            && (!validators_match(task, probe)
+                || partial.is_none()
+                || existing != total
+                || !segments_cover_total(&segments, total))
         {
             self.db.reset_transfer(&task.id, &self.worker_id).await?;
             segments.clear();
@@ -1498,6 +1521,106 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stale_segment_checkpoint_is_discarded_when_source_validator_changes() {
+        let data = Arc::new(vec![b'n'; 2 * 1024 * 1024]);
+        let url = serve_range_fixture(data.clone(), RangeFixtureMode::Success).await;
+        let (directory, downloader, mut task, target, settings) =
+            segmented_download_context(&url).await;
+        task.etag = Some("\"old\"".to_owned());
+        task.received_bytes = data.len() as u64;
+        let data_len = data.len();
+        downloader
+            .db
+            .test_call(move |connection| {
+                connection
+                    .execute(
+                        "UPDATE download_tasks SET etag = '\"old\"', received_bytes = ? WHERE id = 'task'",
+                        [i64::try_from(data_len).unwrap()],
+                    )
+                    .map_err(DownloadError::database)?;
+                connection
+                    .execute(
+                        "INSERT INTO download_segments(task_id,start_byte,end_byte,next_byte,updated_at) VALUES('task',0,?,?,'now')",
+                        params![i64::try_from(data_len).unwrap(), i64::try_from(data_len).unwrap()],
+                    )
+                    .map_err(DownloadError::database)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        std::fs::write(
+            directory.path().join("data/pool-1/.download.part"),
+            vec![b'o'; data.len()],
+        )
+        .unwrap();
+        let options = test_request_options();
+        let probe = probe_source(&task, &settings, &options).await.unwrap();
+        assert_eq!(probe.etag.as_deref(), Some("\"v1\""));
+        let _lock = target.lock_partial().unwrap();
+        downloader
+            .download_segmented(&task, &settings, &options, &probe, &target)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(directory.path().join("data/pool-1/.download.part")).unwrap(),
+            *data
+        );
+    }
+
+    #[tokio::test]
+    async fn mode_switch_does_not_treat_segment_total_as_single_prefix() {
+        let data = Arc::new(vec![b'n'; 2 * 1024 * 1024]);
+        let url = serve_single_fixture(data.clone(), true).await;
+        let (directory, downloader, mut task, _target, mut settings) =
+            segmented_download_context(&url).await;
+        settings.segmented_download_min_bytes = data.len() as u64 + 1;
+        task.download_mode = Some("segmented".to_owned());
+        task.received_bytes = data.len() as u64;
+        task.etag = Some("\"v1\"".to_owned());
+        let data_len = data.len();
+        downloader
+            .db
+            .test_call(move |connection| {
+                connection
+                    .execute(
+                        "UPDATE download_tasks SET download_mode='segmented',received_bytes=?,etag='\"v1\"' WHERE id='task'",
+                        [i64::try_from(data_len).unwrap()],
+                    )
+                    .map_err(DownloadError::database)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        std::fs::write(
+            directory.path().join("data/pool-1/.download.part"),
+            vec![b'o'; data.len()],
+        )
+        .unwrap();
+        let result = downloader.run_task(&task, &settings).await;
+        assert!(matches!(
+            result,
+            Err(DownloadError {
+                code: ErrorCode::Storage,
+                ..
+            })
+        ));
+        assert_eq!(
+            std::fs::read(directory.path().join("data/pool-1/.download.part")).unwrap(),
+            *data
+        );
+    }
+
+    #[tokio::test]
+    async fn chunked_body_is_checked_against_probe_total() {
+        let url = serve_probe_then_chunked_fixture().await;
+        let (_directory, downloader, task, _target, settings) =
+            segmented_download_context(&url).await;
+        let error = downloader.run_task(&task, &settings).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::RangeProtocol);
+        assert!(error.retryable);
+    }
+
+    #[tokio::test]
     async fn rejects_unknown_length_before_exceeding_the_size_limit() {
         let url = serve_single_fixture(Arc::new(b"oversized".to_vec()), false).await;
         let (_directory, downloader, task, _target, mut settings) =
@@ -1758,6 +1881,38 @@ mod tests {
                     headers.push_str("\r\n");
                     if socket.write_all(headers.as_bytes()).await.is_ok() {
                         let _ = socket.write_all(&data).await;
+                    }
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        format!("http://{address}/download.bin")
+    }
+
+    async fn serve_probe_then_chunked_fixture() -> String {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let Some(request) = read_request_text(&mut socket).await else {
+                        return;
+                    };
+                    if request
+                        .lines()
+                        .any(|line| line.eq_ignore_ascii_case("range: bytes=0-0"))
+                    {
+                        let _ = socket
+                            .write_all(
+                                b"HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Length: 1\r\nETag: \"v1\"\r\nContent-Range: bytes 0-0/5\r\n\r\na",
+                            )
+                            .await;
+                    } else {
+                        let _ = socket
+                            .write_all(
+                                b"HTTP/1.1 200 OK\r\nConnection: close\r\nETag: \"v1\"\r\n\r\nabc",
+                            )
+                            .await;
                     }
                     let _ = socket.shutdown().await;
                 });

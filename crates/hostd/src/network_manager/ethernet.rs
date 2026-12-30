@@ -102,6 +102,11 @@ struct PersistedTransaction {
     public: EthernetApplyTransaction,
     checkpoint_path: Option<String>,
     backups: Vec<ProfileBackup>,
+    /// Desired state from before the apply. Keeping this snapshot lets startup
+    /// recovery undo a confirmation whose desired-state write committed before
+    /// its transaction-state write.
+    #[serde(default)]
+    desired_before: Option<DesiredState>,
 }
 
 #[derive(Debug, Clone)]
@@ -479,6 +484,7 @@ pub(super) async fn apply(
         public,
         checkpoint_path: Some(checkpoint_path),
         backups,
+        desired_before: Some(desired.clone()),
     };
     write_transaction(options, &transaction).await?;
 
@@ -548,9 +554,6 @@ pub(super) async fn confirm(
             "Ethernet apply transaction can no longer be confirmed",
         ));
     }
-    if let Some(path) = transaction.checkpoint_path.as_deref() {
-        destroy_checkpoint(path, runner).await?;
-    }
     let mut desired = read_desired(options).await?;
     for id in &transaction.public.device_ids {
         if let Some(entry) = desired.devices.get_mut(id) {
@@ -563,8 +566,18 @@ pub(super) async fn confirm(
     write_desired(options, &desired).await?;
     transaction.public.status = "confirmed".to_owned();
     transaction.public.deadline_at = None;
+    // Persist the confirmed state while the checkpoint and profile backups are
+    // still retained. A failure writing desired state or this transaction must
+    // leave the rollback material available for recovery.
+    write_transaction(options, &transaction).await?;
+    if let Some(path) = transaction.checkpoint_path.as_deref() {
+        destroy_checkpoint(path, runner).await?;
+    }
+    // Checkpoint destruction is now complete. The final cleanup is metadata
+    // only, so a write failure cannot make a confirmed change unrecoverable.
     transaction.checkpoint_path = None;
     transaction.backups.clear();
+    transaction.desired_before = None;
     write_transaction(options, &transaction).await?;
     Ok(transaction.public)
 }
@@ -609,6 +622,33 @@ pub(super) async fn recover_on_startup(
     let Some(mut transaction) = read_transaction(options).await? else {
         return Ok(());
     };
+    // Confirmation is persisted before destroying the NetworkManager
+    // checkpoint. If checkpoint destruction was interrupted, retry the
+    // metadata cleanup on the next startup while keeping the confirmed
+    // configuration intact.
+    if transaction.public.status == "confirmed" {
+        let mut cleanup_changed = false;
+        if let Some(path) = transaction.checkpoint_path.as_deref()
+            && destroy_checkpoint(path, runner).await.is_ok()
+        {
+            transaction.checkpoint_path = None;
+            transaction.backups.clear();
+            cleanup_changed = true;
+        }
+        if transaction.checkpoint_path.is_none() {
+            if !transaction.backups.is_empty() {
+                transaction.backups.clear();
+                cleanup_changed = true;
+            }
+            if transaction.desired_before.take().is_some() {
+                cleanup_changed = true;
+            }
+        }
+        if cleanup_changed {
+            write_transaction(options, &transaction).await?;
+        }
+        return Ok(());
+    }
     if matches!(
         transaction.public.status.as_str(),
         "applying" | "awaiting_confirmation" | "rolling_back"
@@ -648,7 +688,11 @@ async fn rollback_persisted(
     options: &NetworkOptions,
 ) {
     transaction.public.status = "rolling_back".to_owned();
-    let mut disk_ok = true;
+    let mut disk_ok = if let Some(desired_before) = transaction.desired_before.as_ref() {
+        write_desired(options, desired_before).await.is_ok()
+    } else {
+        true
+    };
     for backup in &transaction.backups {
         if validate_device_id(&backup.device_id).is_err()
             || backup.path != managed_profile_path(options, &backup.device_id)
@@ -692,6 +736,7 @@ async fn rollback_persisted(
     if disk_ok && runtime_ok {
         transaction.checkpoint_path = None;
         transaction.backups.clear();
+        transaction.desired_before = None;
     } else {
         let _ = fs::create_dir_all(&options.state_dir).await;
     }
@@ -1662,7 +1707,7 @@ async fn destroy_checkpoint(path: &str, runner: &dyn CommandRunner) -> Result<()
 
 async fn rollback_checkpoint(path: &str, runner: &dyn CommandRunner) -> Result<(), HostdError> {
     validate_checkpoint_path(path)?;
-    run_checked(
+    let output = run_checked(
         runner,
         "busctl",
         &[
@@ -1676,8 +1721,33 @@ async fn rollback_checkpoint(path: &str, runner: &dyn CommandRunner) -> Result<(
         ],
         None,
     )
-    .await
-    .map(|_| ())
+    .await?;
+    validate_checkpoint_rollback_result(&output)
+}
+
+fn validate_checkpoint_rollback_result(output: &str) -> Result<(), HostdError> {
+    // CheckpointRollback returns an a{su} map. busctl prints the map length,
+    // followed by a device object path and its uint32 result. NetworkManager's
+    // success value is 0. Treat every reported non-success device result as a
+    // failed rollback so recovery material is retained.
+    let tokens: Vec<_> = output.split_whitespace().collect();
+    let mut results = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let device = token.trim_matches('"');
+        if device.starts_with("/org/freedesktop/NetworkManager/Devices/")
+            && let Some(result) = tokens
+                .get(index + 1)
+                .and_then(|value| value.parse::<u32>().ok())
+        {
+            results.push(result);
+        }
+    }
+    if results.is_empty() || results.iter().any(|result| *result != 0) {
+        return Err(HostdError::operation_failed(
+            "NetworkManager did not roll back every device",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_checkpoint_path(path: &str) -> Result<(), HostdError> {
@@ -2162,6 +2232,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn accepts_only_successful_checkpoint_rollback_results() {
+        assert!(validate_checkpoint_rollback_result(
+            "a{su} 2 \"/org/freedesktop/NetworkManager/Devices/2\" 0 \"/org/freedesktop/NetworkManager/Devices/3\" 0"
+        )
+        .is_ok());
+        assert!(validate_checkpoint_rollback_result(
+            "a{su} 2 \"/org/freedesktop/NetworkManager/Devices/2\" 0 \"/org/freedesktop/NetworkManager/Devices/3\" 3"
+        )
+        .is_err());
+        assert!(validate_checkpoint_rollback_result("a{su} 0").is_err());
+    }
+
     struct EthernetStatusRunner {
         calls: Mutex<Vec<(String, Vec<String>)>>,
         route_metric: AtomicUsize,
@@ -2614,6 +2697,7 @@ mod tests {
                 path: profile_path.clone(),
                 content: Some("old profile\n".to_owned()),
             }],
+            desired_before: None,
         };
         write_transaction(&options, &transaction).await.unwrap();
 
@@ -2630,6 +2714,91 @@ mod tests {
         assert_eq!(recovered.public.rollback, RollbackStatus::Succeeded);
         assert!(recovered.backups.is_empty());
         assert!(recovered.checkpoint_path.is_none());
+    }
+
+    #[tokio::test]
+    async fn retries_checkpoint_cleanup_for_confirmed_transactions_on_startup() {
+        let temp = TempDir::new().unwrap();
+        let options = NetworkOptions {
+            connections_dir: temp.path().join("connections"),
+            state_dir: temp.path().join("state"),
+            sys_class_net: temp.path().join("sys-class-net"),
+        };
+        let transaction = PersistedTransaction {
+            public: EthernetApplyTransaction {
+                id: "550e8400-e29b-41d4-a716-446655440011".to_owned(),
+                status: "confirmed".to_owned(),
+                device_ids: Vec::new(),
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                deadline_at: None,
+                rollback: RollbackStatus::NotRequired,
+                error: None,
+            },
+            checkpoint_path: Some("/org/freedesktop/NetworkManager/Checkpoint/2".to_owned()),
+            backups: vec![ProfileBackup {
+                device_id: "2ccf67c96807".to_owned(),
+                path: temp.path().join("managed.nmconnection"),
+                content: None,
+            }],
+            desired_before: None,
+        };
+        write_transaction(&options, &transaction).await.unwrap();
+
+        recover_on_startup(&FakeRunner::default(), &options)
+            .await
+            .unwrap();
+
+        let recovered = read_transaction(&options).await.unwrap().unwrap();
+        assert_eq!(recovered.public.status, "confirmed");
+        assert!(recovered.checkpoint_path.is_none());
+        assert!(recovered.backups.is_empty());
+    }
+
+    #[tokio::test]
+    async fn restores_desired_state_snapshot_when_startup_rolls_back() {
+        let temp = TempDir::new().unwrap();
+        let options = NetworkOptions {
+            connections_dir: temp.path().join("connections"),
+            state_dir: temp.path().join("state"),
+            sys_class_net: temp.path().join("sys-class-net"),
+        };
+        let device_id = "2ccf67c96807";
+        let mut before = DesiredState::default();
+        before.devices.insert(
+            device_id.to_owned(),
+            new_desired(default_config(false, false), None, None),
+        );
+        let mut after = before.clone();
+        after.devices.get_mut(device_id).unwrap().config.enabled = true;
+        write_desired(&options, &after).await.unwrap();
+        let transaction = PersistedTransaction {
+            public: EthernetApplyTransaction {
+                id: "550e8400-e29b-41d4-a716-446655440012".to_owned(),
+                status: "awaiting_confirmation".to_owned(),
+                device_ids: vec![device_id.to_owned()],
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                deadline_at: None,
+                rollback: RollbackStatus::NotRequired,
+                error: None,
+            },
+            checkpoint_path: None,
+            backups: Vec::new(),
+            desired_before: Some(before.clone()),
+        };
+        write_transaction(&options, &transaction).await.unwrap();
+
+        recover_on_startup(&FakeRunner::default(), &options)
+            .await
+            .unwrap();
+
+        let restored = read_desired(&options).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(restored).unwrap(),
+            serde_json::to_value(before).unwrap()
+        );
+        let recovered = read_transaction(&options).await.unwrap().unwrap();
+        assert_eq!(recovered.public.status, "rolled_back");
+        assert!(recovered.desired_before.is_none());
     }
 
     #[test]

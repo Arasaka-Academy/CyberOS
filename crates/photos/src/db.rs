@@ -845,7 +845,7 @@ impl Db {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(PhotosError::database)?;
             ensure_job_owned(&transaction, &job.id, &worker_id)?;
             let incomplete: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM photos_scan_entries WHERE job_id = ?1 AND (status IN ('pending','processing','skipped') OR (status = 'failed' AND error_retryable = 1) OR (entry_type='directory' AND (status<>'completed' OR children_processed=0)))) OR NOT EXISTS(SELECT 1 FROM photos_scan_entries WHERE job_id=?1 AND path=?2 AND entry_type='directory' AND status='completed' AND children_processed=1)",
+                "SELECT EXISTS(SELECT 1 FROM photos_scan_entries WHERE job_id = ?1 AND (status IN ('pending','processing','skipped') OR status = 'failed' OR (entry_type='directory' AND (status<>'completed' OR children_processed=0)))) OR NOT EXISTS(SELECT 1 FROM photos_scan_entries WHERE job_id=?1 AND path=?2 AND entry_type='directory' AND status='completed' AND children_processed=1)",
                 params![job.id,job.path],
                 |row| row.get(0),
             ).map_err(PhotosError::database)?;

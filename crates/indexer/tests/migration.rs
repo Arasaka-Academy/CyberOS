@@ -60,3 +60,48 @@ async fn first_extraction_failure_is_persisted_for_diagnostics() {
         )
     );
 }
+
+#[tokio::test]
+async fn repeated_extraction_failure_does_not_leave_stale_fts_content() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    let database = directory.path().join("cyberos.sqlite");
+    common::create_schema(&database, &root);
+    let db = Db::open(&database).unwrap();
+    let record = IndexedFileRecord {
+        storage_pool_id: "local",
+        path: "broken.pdf",
+        name: "broken.pdf",
+        identity: FileIdentity {
+            device: 1,
+            inode: 2,
+            size: 3,
+            mtime_ns: 4_000_000,
+            ctime_ns: 5,
+        },
+        scan_generation: Some("generation-1"),
+    };
+    db.record_extraction_error(
+        record,
+        &IndexerError::new(ErrorCode::CorruptDocument, "encrypted PDF", false),
+    )
+    .await
+    .unwrap();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection.execute("INSERT INTO indexed_content_fts(file_id,storage_pool_id,path,name,body,terms) SELECT id,storage_pool_id,path,name,'old body','old body' FROM indexed_files WHERE path='broken.pdf'", []).unwrap();
+    drop(connection);
+    db.record_extraction_error(
+        record,
+        &IndexerError::new(ErrorCode::CorruptDocument, "still broken", false),
+    )
+    .await
+    .unwrap();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM indexed_content_fts", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 0);
+}

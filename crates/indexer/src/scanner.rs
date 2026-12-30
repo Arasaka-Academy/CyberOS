@@ -300,6 +300,7 @@ async fn process_file(
         if let Some(existing) = db.existing_file(&storage_pool_id, &path).await?
             && existing.identity == Some(identity)
             && existing.has_content
+            && existing.extraction_status.as_deref() == Some("ready")
         {
             verify_file_unchanged(&storage, relative, &file, identity)?;
             if let Some(generation) = &generation {

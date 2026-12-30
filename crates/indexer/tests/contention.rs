@@ -128,6 +128,50 @@ async fn publishing_file_waits_for_a_writer_and_replaces_content_with_the_same_i
 }
 
 #[tokio::test]
+async fn publishing_a_new_file_does_not_require_a_preexisting_fts_row() {
+    let (_directory, db, reader) = setup();
+    let file = IndexedFileRecord {
+        storage_pool_id: "local",
+        path: "new.txt",
+        name: "new.txt",
+        identity: FileIdentity {
+            device: 1,
+            inode: 2,
+            size: 3,
+            mtime_ns: 4,
+            ctime_ns: 5,
+        },
+        scan_generation: Some("new"),
+    };
+    db.publish_file(
+        file,
+        ExtractedFile {
+            hash: "new-hash".into(),
+            mime_type: "text/plain".into(),
+            body: "newword".into(),
+            terms: "newword".into(),
+            source: None,
+            status: "ready",
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(count(&reader, "SELECT COUNT(*) FROM indexed_files"), 1);
+    assert_eq!(
+        count(&reader, "SELECT COUNT(*) FROM indexed_content_fts"),
+        1
+    );
+    assert_eq!(
+        count(
+            &reader,
+            "SELECT COUNT(*) FROM indexed_content_fts WHERE body = 'newword'"
+        ),
+        1
+    );
+}
+
+#[tokio::test]
 async fn removing_path_waits_for_a_writer_without_deleting_siblings_or_other_pools() {
     let (directory, db, reader) = setup();
     for (id, pool, path) in [
