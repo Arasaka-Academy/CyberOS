@@ -714,13 +714,25 @@ fn encode_torrent_trackers(
 fn is_non_public_ip(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => {
-            address.is_private()
-                || address.is_loopback()
-                || address.is_link_local()
-                || address.is_unspecified()
-                || address.is_multicast()
-                || address.is_broadcast()
-                || address.is_documentation()
+            let value = u32::from(address);
+            let reserved = [
+                (0x0000_0000, 0x00ff_ffff),
+                (0x0a00_0000, 0x0aff_ffff),
+                (0x6440_0000, 0x647f_ffff),
+                (0x7f00_0000, 0x7fff_ffff),
+                (0xa9fe_0000, 0xa9fe_ffff),
+                (0xac10_0000, 0xac1f_ffff),
+                (0xc000_0000, 0xc000_00ff),
+                (0xc000_0200, 0xc000_02ff),
+                (0xc0a8_0000, 0xc0a8_ffff),
+                (0xc612_0000, 0xc613_ffff),
+                (0xc633_6400, 0xc633_64ff),
+                (0xcb00_7100, 0xcb00_71ff),
+                (0xe000_0000, 0xffff_ffff),
+            ];
+            reserved
+                .iter()
+                .any(|(start, end)| value >= *start && value <= *end)
         }
         IpAddr::V6(address) => {
             let value = u128::from(address);
@@ -781,5 +793,17 @@ mod tracker_policy_tests {
             assert!(validate_tracker(url).is_err(), "{url}");
         }
         assert!(validate_tracker("udp://[2606:4700:4700::1111]:6969").is_ok());
+    }
+
+    #[test]
+    fn blocks_reserved_ipv4_tracker_literals() {
+        for url in [
+            "udp://0.1.2.3:6969",
+            "udp://100.64.0.1:6969",
+            "udp://198.18.0.1:6969",
+        ] {
+            assert!(validate_tracker(url).is_err(), "{url}");
+        }
+        assert!(validate_tracker("udp://8.8.8.8:6969").is_ok());
     }
 }

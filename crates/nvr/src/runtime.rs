@@ -185,9 +185,15 @@ impl State {
         for (_, (_, task)) in workers {
             let _ = task.await;
         }
-        let mut sessions = self.sessions.write().await;
-        for (_, s) in sessions.iter_mut() {
-            if let Some(child) = &mut s.process {
+        let sessions = {
+            let mut sessions = self.sessions.write().await;
+            sessions
+                .drain()
+                .map(|(_, session)| session)
+                .collect::<Vec<_>>()
+        };
+        for mut session in sessions {
+            if let Some(child) = &mut session.process {
                 let _ = child.kill().await;
             }
         }
