@@ -503,7 +503,8 @@ async fn delete_session(
     Extract(s): Extract<Arc<State>>,
     Path(id): Path<String>,
 ) -> Result<StatusCode> {
-    if let Some(mut session) = s.sessions.write().await.remove(&id) {
+    let session = s.sessions.write().await.remove(&id);
+    if let Some(mut session) = session {
         if let Some(child) = &mut session.process {
             let _ = child.kill().await;
         }
@@ -518,10 +519,13 @@ async fn asset(
     Path((id, name)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let mut sessions = s.sessions.write().await;
-    let session = sessions.get_mut(&id).ok_or_else(Error::not_found)?;
-    session.touched = tokio::time::Instant::now();
-    if let Some(directory) = &session.directory {
+    let (directory, segments) = {
+        let mut sessions = s.sessions.write().await;
+        let session = sessions.get_mut(&id).ok_or_else(Error::not_found)?;
+        session.touched = tokio::time::Instant::now();
+        (session.directory.clone(), session.segments.clone())
+    };
+    if let Some(directory) = &directory {
         if name != "index.m3u8"
             && !(name.starts_with("live-")
                 && name.ends_with(".ts")
@@ -551,7 +555,7 @@ async fn asset(
         let mut playlist = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n");
         let mut max_duration = 1.0_f64;
         let mut entries = String::new();
-        for id in &session.segments {
+        for id in &segments {
             let segment = s.db.segment(id)?;
             max_duration = max_duration.max(segment.public.duration_seconds);
             entries.push_str(&format!(
@@ -573,7 +577,7 @@ async fn asset(
             .into_response());
     }
     let segment_id = name.strip_suffix(".ts").ok_or_else(Error::not_found)?;
-    if !session.segments.iter().any(|v| v == segment_id) {
+    if !segments.iter().any(|v| v == segment_id) {
         return Err(Error::not_found());
     }
     let segment = s.db.segment(segment_id)?;
@@ -593,7 +597,6 @@ async fn download(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response> {
-    let _sessions = s.sessions.write().await;
     let segment = s.db.segment(&id)?;
     if !matches!(segment.public.status.as_str(), "ready" | "recovered") {
         return Err(Error::conflict("Segment is not ready"));

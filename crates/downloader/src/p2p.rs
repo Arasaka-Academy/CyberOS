@@ -723,6 +723,11 @@ fn is_non_public_ip(address: IpAddr) -> bool {
                 || address.is_documentation()
         }
         IpAddr::V6(address) => {
+            let value = u128::from(address);
+            let in_prefix = |network: std::net::Ipv6Addr, prefix: u32| {
+                let mask = u128::MAX << (128 - prefix);
+                value & mask == u128::from(network) & mask
+            };
             address
                 .to_ipv4_mapped()
                 .is_some_and(|address| is_non_public_ip(IpAddr::V4(address)))
@@ -731,6 +736,20 @@ fn is_non_public_ip(address: IpAddr) -> bool {
                 || address.is_multicast()
                 || (address.segments()[0] & 0xfe00) == 0xfc00
                 || (address.segments()[0] & 0xffc0) == 0xfe80
+                || !in_prefix(std::net::Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0), 3)
+                || in_prefix(
+                    std::net::Ipv6Addr::new(0x2001, 0x0002, 0, 0, 0, 0, 0, 0),
+                    48,
+                )
+                || in_prefix(
+                    std::net::Ipv6Addr::new(0x2001, 0x0010, 0, 0, 0, 0, 0, 0),
+                    28,
+                )
+                || in_prefix(
+                    std::net::Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 0),
+                    32,
+                )
+                || in_prefix(std::net::Ipv6Addr::new(0x3fff, 0, 0, 0, 0, 0, 0, 0), 20)
         }
     }
 }
@@ -745,4 +764,22 @@ pub fn seeding_limit_reached(
     let ratio_reached = ratio_limit <= 0.0
         || total_bytes > 0 && uploaded_bytes as f64 / total_bytes as f64 >= ratio_limit;
     ratio_reached || elapsed_seconds >= time_limit_seconds
+}
+
+#[cfg(test)]
+mod tracker_policy_tests {
+    use super::*;
+
+    #[test]
+    fn blocks_reserved_ipv6_tracker_literals() {
+        for url in [
+            "udp://[2001:db8::1]:6969",
+            "udp://[2001:2::1]:6969",
+            "udp://[2001:10::1]:6969",
+            "udp://[3fff::1]:6969",
+        ] {
+            assert!(validate_tracker(url).is_err(), "{url}");
+        }
+        assert!(validate_tracker("udp://[2606:4700:4700::1111]:6969").is_ok());
+    }
 }

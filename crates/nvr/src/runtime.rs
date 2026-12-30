@@ -263,14 +263,17 @@ impl State {
             .filter(|(_, s)| s.touched.elapsed() > Duration::from_secs(90))
             .map(|(id, _)| id.clone())
             .collect();
-        for id in expired {
-            if let Some(mut s) = sessions.remove(&id) {
-                if let Some(p) = &mut s.process {
-                    let _ = p.kill().await;
-                }
-                if let Some(dir) = s.directory {
-                    let _ = tokio::fs::remove_dir_all(dir).await;
-                }
+        let removed = expired
+            .into_iter()
+            .filter_map(|id| sessions.remove(&id))
+            .collect::<Vec<_>>();
+        drop(sessions);
+        for mut session in removed {
+            if let Some(process) = &mut session.process {
+                let _ = process.kill().await;
+            }
+            if let Some(directory) = session.directory {
+                let _ = tokio::fs::remove_dir_all(directory).await;
             }
         }
     }

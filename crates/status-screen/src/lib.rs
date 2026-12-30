@@ -675,15 +675,27 @@ async fn shutdown_signal() {
     #[cfg(unix)]
     {
         let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .expect("SIGTERM handler");
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(signal) => signal,
+                Err(error) => {
+                    warn!(%error, "could not install SIGTERM handler");
+                    return;
+                }
+            };
         let mut interrupt =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-                .expect("SIGINT handler");
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) {
+                Ok(signal) => signal,
+                Err(error) => {
+                    warn!(%error, "could not install SIGINT handler");
+                    return;
+                }
+            };
         tokio::select! { _ = terminate.recv() => {}, _ = interrupt.recv() => {} }
     }
     #[cfg(not(unix))]
-    tokio::signal::ctrl_c().await.expect("Ctrl-C handler");
+    if let Err(error) = tokio::signal::ctrl_c().await {
+        warn!(%error, "could not install Ctrl-C handler");
+    }
 }
 
 #[cfg(test)]
@@ -743,6 +755,9 @@ mod tests {
 
     #[test]
     fn client_rejects_non_loopback_api_urls() {
+        // Unit tests invoke the client constructor without going through the
+        // binary entry point, so install the same rustls provider first.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         assert!(StatusScreenClient::new("https://example.invalid").is_err());
         assert!(StatusScreenClient::new("http://192.0.2.10:3010").is_err());
         assert!(StatusScreenClient::new("http://127.0.0.1:3011").is_err());

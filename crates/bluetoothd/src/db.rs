@@ -162,6 +162,14 @@ impl Db {
         Ok(())
     }
 
+    pub fn fail_receive_if_running(&self, id: &str, error: &str) -> Result<bool, TransferError> {
+        let changed = self.connection()?.execute(
+            "UPDATE bluetooth_transfers SET status = 'failed', error = ?, control_requested = NULL, read_at = NULL, finished_at = ?, updated_at = ? WHERE id = ? AND direction = 'receive' AND status = 'running'",
+            params![error, now(), now(), id],
+        )?;
+        Ok(changed == 1)
+    }
+
     pub fn settings(&self) -> Result<Settings, TransferError> {
         let json = self
             .connection()?
@@ -396,5 +404,38 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, "finalizing");
+    }
+
+    #[test]
+    fn finalization_failure_only_fails_a_still_running_receive() {
+        let (db, _directory) = test_db();
+        insert_transfer(&db, "receive-running", "receive", "running");
+        insert_transfer(&db, "receive-finalizing", "receive", "finalizing");
+
+        assert!(
+            db.fail_receive_if_running("receive-running", "finalization failed")
+                .unwrap()
+        );
+        assert!(
+            !db.fail_receive_if_running("receive-finalizing", "finalization failed")
+                .unwrap()
+        );
+
+        let statuses: Vec<(String, String)> = db
+            .connection()
+            .unwrap()
+            .prepare("SELECT id, status FROM bluetooth_transfers ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            statuses,
+            vec![
+                ("receive-finalizing".to_owned(), "finalizing".to_owned()),
+                ("receive-running".to_owned(), "failed".to_owned()),
+            ]
+        );
     }
 }

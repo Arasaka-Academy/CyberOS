@@ -424,7 +424,40 @@ fn monitor_incoming(
         .await;
         match result {
             Ok(()) => {
-                let _ = db.await_receive_finalization(&id);
+                if let Err(error) = db.await_receive_finalization(&id) {
+                    tracing::error!(
+                        transfer_id = %id,
+                        message = %error.0,
+                        "Could not move Bluetooth receive to finalization"
+                    );
+                    match db.fail_receive_if_running(
+                        &id,
+                        "Bluetooth receive finalization could not be started",
+                    ) {
+                        Ok(true) => {
+                            if let Err(cleanup_error) = std::fs::remove_file(&target) {
+                                tracing::warn!(
+                                    transfer_id = %id,
+                                    message = %cleanup_error,
+                                    "Failed to remove receive staging file after finalization failure"
+                                );
+                            }
+                        }
+                        Ok(false) => {
+                            tracing::warn!(
+                                transfer_id = %id,
+                                "Bluetooth receive changed state before finalization failure handling"
+                            );
+                        }
+                        Err(failure_error) => {
+                            tracing::error!(
+                                transfer_id = %id,
+                                message = %failure_error.0,
+                                "Could not record Bluetooth receive finalization failure"
+                            );
+                        }
+                    }
+                }
             }
             Err(_error) if db.cancel_requested(&id).unwrap_or(false) => {
                 let _ = db.finish(&id, "cancelled", None);

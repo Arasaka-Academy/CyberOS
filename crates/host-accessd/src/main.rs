@@ -272,10 +272,13 @@ async fn ensure_docker_proxy(
     guard.insert(socket_path.clone());
     drop(guard);
     let upstream = config.docker_socket.clone();
+    let cleanup_active = Arc::clone(&active);
     tokio::spawn(async move {
         if let Err(error) = proxy::serve(listener, upstream).await {
             tracing::error!(message = %error, socket = %socket_path.display(), "docker metadata proxy stopped");
         }
+        let mut guard = cleanup_active.lock().await;
+        guard.remove(&socket_path);
     });
     Ok(())
 }

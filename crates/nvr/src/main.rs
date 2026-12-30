@@ -49,13 +49,25 @@ async fn run() -> cyberos_nvr::error::Result<()> {
     let (stop, rx) = tokio::sync::watch::channel(false);
     let (closing, mut closed) = tokio::sync::watch::channel(false);
     let supervisor = tokio::spawn(state.clone().supervise(rx));
+    #[cfg(unix)]
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let shutdown = async move {
         #[cfg(unix)]
         {
-            let mut term =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                    .expect("signal handler");
-            tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+            tokio::select! {
+                result = tokio::signal::ctrl_c() => {
+                    if let Err(error) = result {
+                        tracing::error!(%error, "could not receive Ctrl-C shutdown signal");
+                    }
+                }
+                _ = term.recv() => {}
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            if let Err(error) = tokio::signal::ctrl_c().await {
+                tracing::error!(%error, "could not receive Ctrl-C shutdown signal");
+            }
         }
         let _ = stop.send(true);
         let _ = closing.send(true);

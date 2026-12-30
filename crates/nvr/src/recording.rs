@@ -5,6 +5,7 @@ use crate::{
     runtime::State,
     storage::Storage,
 };
+use axum::http::StatusCode;
 use std::os::unix::fs::MetadataExt;
 use std::{fs::File, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
@@ -173,8 +174,12 @@ pub async fn recover(state: &State, device: Option<&str>) -> Result<()> {
             else {
                 continue;
             };
-            let segment = pending(&run, index, f64::from(index) * 60.0);
-            let segment = state.db.segment(&segment.public.id).unwrap_or(segment);
+            let pending_segment = pending(&run, index, f64::from(index) * 60.0);
+            let segment = match state.db.segment(&pending_segment.public.id) {
+                Ok(segment) => segment,
+                Err(error) if error.status == StatusCode::NOT_FOUND => pending_segment,
+                Err(error) => return Err(error),
+            };
             if segment.public.status == "writing" {
                 finalize(state, &storage, segment, true).await?;
             }
