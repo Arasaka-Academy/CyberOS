@@ -397,6 +397,7 @@ async fn session(
     Extract(s): Extract<Arc<State>>,
     Json(input): Json<CreateSession>,
 ) -> Result<(StatusCode, Json<NvrSession>)> {
+    let _creation_lock = s.session_creation_lock.lock().await;
     let id = Uuid::new_v4().to_string();
     let public = NvrSession {
         id: id.clone(),
@@ -405,10 +406,15 @@ async fn session(
         url: format!("/api/nvr/sessions/{id}/assets/index.m3u8"),
         expires_at: timestamp(time::OffsetDateTime::now_utc().unix_timestamp() + 90),
     };
-    let mut sessions = s.sessions.write().await;
+    let sessions = s.sessions.read().await;
     if sessions.len() >= 16 {
         return Err(Error::conflict("Too many active NVR viewing sessions"));
     }
+    let live_sessions = sessions
+        .values()
+        .filter(|session| session.public.kind == "live")
+        .count();
+    drop(sessions);
     let mut session = Session {
         public: public.clone(),
         touched: tokio::time::Instant::now(),
@@ -438,12 +444,7 @@ async fn session(
             }
         }
         "live" => {
-            if sessions
-                .values()
-                .filter(|s| s.public.kind == "live")
-                .count()
-                >= 4
-            {
+            if live_sessions >= 4 {
                 return Err(Error::conflict(
                     "At most four live HLS streams are supported",
                 ));
@@ -481,12 +482,18 @@ async fn session(
             .map(String::from)
             .collect();
             session.process =
-                Some(crate::recording::ffmpeg(&camera, &profile.rtsp_uri, &args, &dir).await?);
+                match crate::recording::ffmpeg(&camera, &profile.rtsp_uri, &args, &dir).await {
+                    Ok(process) => Some(process),
+                    Err(error) => {
+                        let _ = tokio::fs::remove_dir_all(&dir).await;
+                        return Err(error);
+                    }
+                };
             session.directory = Some(dir);
         }
         _ => return Err(Error::invalid("Session kind must be live or playback")),
     }
-    sessions.insert(id, session);
+    s.sessions.write().await.insert(id, session);
     Ok((StatusCode::CREATED, Json(public)))
 }
 async fn renew_session(
@@ -796,6 +803,60 @@ mod stream_tests {
             changed.retention_days
         );
     }
+
+    #[tokio::test]
+    async fn session_creation_does_not_hold_sessions_lock_during_camera_io() {
+        let root = tempfile::tempdir().unwrap();
+        let s = crate::tests::state(root.path());
+        s.db.add(&crate::tests::device("camera")).unwrap();
+        s.sessions.write().await.insert(
+            "existing".into(),
+            Session {
+                public: NvrSession {
+                    id: "existing".into(),
+                    device_id: "camera".into(),
+                    kind: "playback".into(),
+                    url: String::new(),
+                    expires_at: timestamp(0),
+                },
+                touched: tokio::time::Instant::now(),
+                segments: Vec::new(),
+                directory: None,
+                process: None,
+            },
+        );
+        let camera_lock = s.cameras.write().await;
+        let creating = tokio::spawn(session(
+            Extract(s.clone()),
+            Json(CreateSession {
+                device_id: "camera".into(),
+                kind: "live".into(),
+                from: None,
+                to: None,
+            }),
+        ));
+        let mut creation_started = false;
+        for _ in 0..100 {
+            if s.session_creation_lock.try_lock().is_err() {
+                creation_started = true;
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(creation_started, "session creation did not start");
+        let state = s.clone();
+        let renewed = tokio::time::timeout(
+            Duration::from_millis(100),
+            renew_session(Extract(state), Path("existing".into())),
+        )
+        .await
+        .expect("session renewal should not wait for camera I/O")
+        .unwrap();
+        assert_eq!(renewed.0.id, "existing");
+        drop(camera_lock);
+        let _ = creating.await;
+    }
+
     #[tokio::test]
     async fn download_pin_lasts_until_response_drop_and_replaced_files_are_rejected() {
         let root = tempfile::tempdir().unwrap();

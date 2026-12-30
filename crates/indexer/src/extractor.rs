@@ -4,6 +4,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use sha2::{Digest, Sha256};
@@ -21,6 +23,44 @@ const MIN_SELECTED_XML_ENTRY_BYTES: u64 = 1024 * 1024;
 const MAX_SELECTED_XML_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 const MIN_PDF_TEXT_CHARACTERS: usize = 32;
 pub const OCR_LANGUAGES: &str = "chi_sim+eng";
+
+struct ProcessGroupGuard {
+    process_group: Option<Pid>,
+}
+
+impl ProcessGroupGuard {
+    fn new(process_group: Option<Pid>) -> Self {
+        Self { process_group }
+    }
+
+    fn kill(&mut self, signal: Signal) {
+        if let Some(process_group) = self.process_group {
+            let _ = killpg(process_group, signal);
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.process_group = None;
+    }
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        self.kill(Signal::SIGKILL);
+    }
+}
+
+fn set_process_group(command: &mut Command) {
+    // SAFETY: setpgid is async-signal-safe and runs before the extractor execs.
+    unsafe {
+        command.pre_exec(|| {
+            if nix::libc::setpgid(0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtractionSource {
@@ -195,6 +235,7 @@ async fn run_command_with_input(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    set_process_group(&mut command);
     let mut child = command.spawn().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             IndexerError::new(
@@ -206,6 +247,8 @@ async fn run_command_with_input(
             IndexerError::storage(error)
         }
     })?;
+    let process_group = child.id().map(|id| Pid::from_raw(id as i32));
+    let mut process_group_guard = ProcessGroupGuard::new(process_group);
     let stdout = child
         .stdout
         .take()
@@ -219,7 +262,16 @@ async fn run_command_with_input(
     let status = match tokio::time::timeout(timeout, child.wait()).await {
         Ok(result) => result.map_err(IndexerError::storage)?,
         Err(_) => {
-            let _ = child.kill().await;
+            process_group_guard.kill(Signal::SIGTERM);
+            if tokio::time::timeout(Duration::from_secs(2), child.wait())
+                .await
+                .is_err()
+            {
+                process_group_guard.kill(Signal::SIGKILL);
+                let _ = child.wait().await;
+            }
+            process_group_guard.kill(Signal::SIGKILL);
+            process_group_guard.disarm();
             return Err(IndexerError::new(
                 ErrorCode::CommandTimeout,
                 format!("{program} exceeded the configured timeout"),
@@ -227,6 +279,11 @@ async fn run_command_with_input(
             ));
         }
     };
+    // A child extractor may have spawned descendants that inherited stdout or
+    // stderr. Terminate the whole group before waiting for readers, otherwise
+    // those pipes can remain open after the main process exits.
+    process_group_guard.kill(Signal::SIGKILL);
+    process_group_guard.disarm();
     let output = stdout_task
         .await
         .map_err(|error| IndexerError::internal(error.to_string()))??;
@@ -342,28 +399,40 @@ async fn run_command_without_output(
     input: File,
     timeout: Duration,
 ) -> Result<(), IndexerError> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(arguments)
         .stdin(Stdio::from(input))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                IndexerError::new(
-                    ErrorCode::ToolUnavailable,
-                    format!("Required extractor is unavailable: {program}"),
-                    true,
-                )
-            } else {
-                IndexerError::storage(error)
-            }
-        })?;
+        .kill_on_drop(true);
+    set_process_group(&mut command);
+    let mut child = command.spawn().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            IndexerError::new(
+                ErrorCode::ToolUnavailable,
+                format!("Required extractor is unavailable: {program}"),
+                true,
+            )
+        } else {
+            IndexerError::storage(error)
+        }
+    })?;
+    let process_group = child.id().map(|id| Pid::from_raw(id as i32));
+    let mut process_group_guard = ProcessGroupGuard::new(process_group);
     let status = match tokio::time::timeout(timeout, child.wait()).await {
         Ok(result) => result.map_err(IndexerError::storage)?,
         Err(_) => {
-            let _ = child.kill().await;
+            process_group_guard.kill(Signal::SIGTERM);
+            if tokio::time::timeout(Duration::from_secs(2), child.wait())
+                .await
+                .is_err()
+            {
+                process_group_guard.kill(Signal::SIGKILL);
+                let _ = child.wait().await;
+            }
+            process_group_guard.kill(Signal::SIGKILL);
+            process_group_guard.disarm();
             return Err(IndexerError::new(
                 ErrorCode::CommandTimeout,
                 format!("{program} exceeded the configured timeout"),
@@ -371,6 +440,8 @@ async fn run_command_without_output(
             ));
         }
     };
+    process_group_guard.kill(Signal::SIGKILL);
+    process_group_guard.disarm();
     if status.success() {
         Ok(())
     } else {
@@ -664,5 +735,47 @@ mod tests {
         write.await.unwrap();
         assert_eq!(output.bytes.len(), 16);
         assert!(output.overflow);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timed_out_extractor_kills_descendant_processes() {
+        use std::fs;
+        use std::time::Instant;
+
+        let directory = tempfile::tempdir().unwrap();
+        let child_pid_path = directory.path().join("child.pid");
+        let input = tempfile::tempfile().unwrap();
+        let result = run_command_without_output(
+            "sh",
+            &[
+                "-c".to_owned(),
+                "sleep 30 & echo $! > \"$1\"; wait".to_owned(),
+                "sh".to_owned(),
+                child_pid_path.to_string_lossy().into_owned(),
+            ],
+            input,
+            Duration::from_millis(100),
+        )
+        .await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::CommandTimeout);
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let child_pid = loop {
+            if let Ok(value) = fs::read_to_string(&child_pid_path)
+                && let Ok(pid) = value.trim().parse::<i32>()
+            {
+                break pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "extractor did not write child pid"
+            );
+            tokio::task::yield_now().await;
+        };
+        assert!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(child_pid), None).is_err(),
+            "extractor descendant survived timeout"
+        );
     }
 }

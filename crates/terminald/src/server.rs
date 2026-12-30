@@ -347,6 +347,16 @@ async fn run_open_session(
     let mut process = match pty::spawn(command, cols, rows) {
         Ok(process) => process,
         Err(error) => {
+            // `ensure_session` may have created a managed tmux session before
+            // PTY allocation failed. Mark it detached so the reaper can clean
+            // it up instead of leaving an immortal unattached session.
+            if let Err(cleanup_error) = state.tmux.mark_detached(&session_name).await {
+                tracing::warn!(
+                    session = %session_name,
+                    message = %cleanup_error.message,
+                    "unable to mark terminal session detached after PTY failure"
+                );
+            }
             write_json(stream, &ResponseEnvelope::failure(request_id, error)).await?;
             return Ok(());
         }

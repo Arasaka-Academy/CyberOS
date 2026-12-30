@@ -237,6 +237,7 @@ pub(crate) fn state(root: &Path) -> std::sync::Arc<crate::runtime::State> {
         ptz_generation: Default::default(),
         active_streams: Default::default(),
         configuration_lock: Default::default(),
+        session_creation_lock: Default::default(),
     })
 }
 

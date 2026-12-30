@@ -7,6 +7,8 @@ use std::time::Duration;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::{Accessor, ItemKey};
 use lofty::probe::Probe;
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
@@ -91,8 +93,9 @@ pub fn metadata_signature(
             "Cover.jpg",
             "Folder.jpg",
         ] {
-            if let Ok(identity) = storage.identity_for(&directory.join(name)) {
-                signature.push_str(&format!("{}:{identity:?}", directory.join(name).display()));
+            let candidate = directory.join(name);
+            if let Ok(identity) = storage.identity_for(&candidate) {
+                signature.push_str(&format!("{}:{identity:?}", candidate.display()));
             }
         }
     }
@@ -247,6 +250,7 @@ pub async fn read_metadata(
             ],
             probe_file,
             64 * 1024,
+            Duration::from_secs(15),
         )
         .await
             && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
@@ -403,6 +407,7 @@ async fn cache_artwork(bytes: Vec<u8>, root: &Path) -> Result<String, IndexerErr
         ],
         input,
         2 * 1024 * 1024,
+        Duration::from_secs(15),
     )
     .await?;
     tokio::fs::create_dir_all(root)
@@ -423,15 +428,26 @@ async fn run_tool(
     args: &[&str],
     input: File,
     limit: usize,
+    timeout: Duration,
 ) -> Result<Vec<u8>, IndexerError> {
-    let mut child = tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::from(input))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(IndexerError::storage)?;
+        .kill_on_drop(true);
+    // SAFETY: setpgid is async-signal-safe and runs before the extractor execs.
+    unsafe {
+        command.pre_exec(|| {
+            if nix::libc::setpgid(0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().map_err(IndexerError::storage)?;
+    let process_group = child.id().map(|id| Pid::from_raw(id as i32));
     let mut stdout = child
         .stdout
         .take()
@@ -460,12 +476,80 @@ async fn run_tool(
         }
         Ok(bytes)
     };
-    match tokio::time::timeout(Duration::from_secs(15), operation).await {
-        Ok(result) => result,
-        Err(_) => Err(IndexerError::new(
-            ErrorCode::CommandTimeout,
-            "Music extraction timed out",
-            true,
-        )),
+    match tokio::time::timeout(timeout, operation).await {
+        Ok(result) => {
+            if let Some(group) = process_group {
+                let _ = killpg(group, Signal::SIGKILL);
+            }
+            result
+        }
+        Err(_) => {
+            if let Some(group) = process_group {
+                let _ = killpg(group, Signal::SIGTERM);
+                if tokio::time::timeout(Duration::from_secs(2), child.wait())
+                    .await
+                    .is_err()
+                {
+                    let _ = killpg(group, Signal::SIGKILL);
+                    let _ = child.wait().await;
+                }
+                let _ = killpg(group, Signal::SIGKILL);
+            } else {
+                let _ = child.kill().await;
+            }
+            Err(IndexerError::new(
+                ErrorCode::CommandTimeout,
+                "Music extraction timed out",
+                true,
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timed_out_music_tool_kills_descendant_processes() {
+        use std::fs;
+        use std::time::Instant;
+
+        let directory = tempfile::tempdir().unwrap();
+        let child_pid_path = directory.path().join("child.pid");
+        let input = tempfile::tempfile().unwrap();
+        let result = run_tool(
+            "sh",
+            &[
+                "-c",
+                "sleep 30 & echo $! > \"$1\"; wait",
+                "sh",
+                child_pid_path.to_str().unwrap(),
+            ],
+            input,
+            1024,
+            Duration::from_millis(100),
+        )
+        .await;
+        assert_eq!(result.unwrap_err().code, ErrorCode::CommandTimeout);
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let child_pid = loop {
+            if let Ok(value) = fs::read_to_string(&child_pid_path)
+                && let Ok(pid) = value.trim().parse::<i32>()
+            {
+                break pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "music tool did not write child pid"
+            );
+            tokio::task::yield_now().await;
+        };
+        assert!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(child_pid), None).is_err(),
+            "music tool descendant survived timeout"
+        );
     }
 }
