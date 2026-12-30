@@ -14,7 +14,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use serde::Deserialize;
-use std::{io::SeekFrom, sync::Arc, time::Duration};
+use std::{future::Future, io::SeekFrom, path::Path as FsPath, sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
@@ -393,6 +393,20 @@ struct CreateSession {
     from: Option<String>,
     to: Option<String>,
 }
+
+async fn start_live_process(
+    directory: &FsPath,
+    process: impl Future<Output = Result<tokio::process::Child>>,
+) -> Result<tokio::process::Child> {
+    match process.await {
+        Ok(process) => Ok(process),
+        Err(error) => {
+            let _ = tokio::fs::remove_dir_all(directory).await;
+            Err(error)
+        }
+    }
+}
+
 async fn session(
     Extract(s): Extract<Arc<State>>,
     Json(input): Json<CreateSession>,
@@ -481,14 +495,13 @@ async fn session(
             .into_iter()
             .map(String::from)
             .collect();
-            session.process =
-                match crate::recording::ffmpeg(&camera, &profile.rtsp_uri, &args, &dir).await {
-                    Ok(process) => Some(process),
-                    Err(error) => {
-                        let _ = tokio::fs::remove_dir_all(&dir).await;
-                        return Err(error);
-                    }
-                };
+            session.process = Some(
+                start_live_process(
+                    &dir,
+                    crate::recording::ffmpeg(&camera, &profile.rtsp_uri, &args, &dir),
+                )
+                .await?,
+            );
             session.directory = Some(dir);
         }
         _ => return Err(Error::invalid("Session kind must be live or playback")),
@@ -802,6 +815,25 @@ mod stream_tests {
             s.db.policy().unwrap().retention_days,
             changed.retention_days
         );
+    }
+
+    #[tokio::test]
+    async fn failed_live_process_start_removes_the_session_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("live-session");
+        tokio::fs::create_dir_all(&directory).await.unwrap();
+        tokio::fs::write(directory.join("partial.ts"), b"partial")
+            .await
+            .unwrap();
+
+        let error = start_live_process(&directory, async {
+            Err::<tokio::process::Child, _>(Error::unavailable("FFmpeg unavailable"))
+        })
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!directory.exists());
     }
 
     #[tokio::test]
